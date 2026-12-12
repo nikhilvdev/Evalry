@@ -13,6 +13,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.baseline import Baseline
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
 from evalry.schemas import RunRecord, SuiteSource, Task
@@ -84,6 +85,12 @@ class Backend(Protocol):
         """Oldest first."""
         ...
 
+    def put_baseline(self, tenant_id: str, project_id: str, baseline: Baseline) -> bool:
+        """False if a baseline with this id already exists (baselines are immutable)."""
+        ...
+
+    def get_baseline(self, tenant_id: str, project_id: str, baseline_id: str) -> Baseline | None: ...
+    def list_baselines(self, tenant_id: str, project_id: str) -> list[Baseline]: ...
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         """False if a record with this id already exists (calibrations are immutable)."""
         ...
@@ -196,6 +203,7 @@ class MemoryBackend:
         self._suites: dict[tuple[str, str, str], list[Task]] = {}
         self._suite_sources: dict[tuple[str, str, str], SuiteSource] = {}
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
+        self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
         self._signals: dict[tuple[str, str, str], Signal] = {}
         self._incidents: dict[tuple[str, str, str], Incident] = {}
         self._closures: dict[tuple[str, str, str], Closure] = {}
@@ -301,6 +309,24 @@ class MemoryBackend:
     def list_suites(self, tenant_id: str, project_id: str) -> list[str]:
         with self._lock:
             return sorted(v for (t, p, v) in self._suites if t == tenant_id and p == project_id)
+
+    def put_baseline(self, tenant_id: str, project_id: str, baseline: Baseline) -> bool:
+        with self._lock:
+            found = self._baselines.setdefault((tenant_id, project_id), {})
+            if baseline.baseline_id in found:
+                return False
+            found[baseline.baseline_id] = baseline
+            return True
+
+    def get_baseline(self, tenant_id: str, project_id: str, baseline_id: str) -> Baseline | None:
+        with self._lock:
+            return self._baselines.get((tenant_id, project_id), {}).get(baseline_id)
+
+    def list_baselines(self, tenant_id: str, project_id: str) -> list[Baseline]:
+        with self._lock:
+            return sorted(
+                self._baselines.get((tenant_id, project_id), {}).values(), key=lambda x: x.baseline_id
+            )
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._lock:

@@ -5,6 +5,7 @@ call each other, so a domain can be read, changed and tested on its own.
 """
 
 from evalry.access.scoped.base import ScopedBase
+from evalry.access.scoped.baselines import BaselinesMixin
 from evalry.access.scoped.datasets import DatasetsMixin
 from evalry.access.scoped.disputes import DisputesMixin
 from evalry.access.scoped.judges import JudgesMixin
@@ -19,6 +20,7 @@ class ScopedStore(
     ProjectsMixin,
     RunsMixin,
     SuitesMixin,
+    BaselinesMixin,
     DatasetsMixin,
     JudgesMixin,
     LabelingMixin,

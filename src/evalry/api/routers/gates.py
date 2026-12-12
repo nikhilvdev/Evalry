@@ -6,7 +6,7 @@ from evalry.access import AccessError
 from evalry.api.core.deps import Ctx, Scope
 from evalry.api.core.paging import DEFAULT_LIMIT, Cursor, Limit, page_by_offset
 from evalry.api.core.params import ProjectId, SubjectId
-from evalry.api.schemas.gates import DisputePage, DisputeRequest, GateRequest
+from evalry.api.schemas.gates import DisputePage, DisputeRequest, GateRequest, RegressionGateRequest
 from evalry.api.services import gates as service
 from evalry.evalops import disputes
 from evalry.gates.hard import GateDecision
@@ -19,6 +19,15 @@ def record_gate_decision(
     project_id: ProjectId, run_id: SubjectId, body: GateRequest, scope: Scope, ctx: Ctx
 ) -> GateDecision:
     return service.record_gate_decision(scope, ctx, project_id, run_id, body)
+
+
+@router.post("/runs/{run_id}/regression-gate")
+def record_regression_decision(
+    project_id: ProjectId, run_id: SubjectId, body: RegressionGateRequest, scope: Scope, ctx: Ctx
+) -> GateDecision:
+    """Gate a run against an approved baseline: block when the whole interval of the change in the primary metric lies below
+    minus the threshold. Needs at least 100 tasks and 5 samples per task in both runs, else `409` and nothing is recorded."""
+    return service.record_regression_decision(scope, ctx, project_id, run_id, body)
 
 
 @router.get("/decisions/{decision_id}")

@@ -34,6 +34,16 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Baselines and the regression gate (migration 0019, `evalry.gates.baseline`, `evalry.gates.regression`; plan §6, §8). A baseline
+  is an approved, immutable pointer to a stored run with approver, date and environment (`PUT /baselines/{id}`, approver role); only
+  a run the platform graded itself qualifies (new `RunRecord.platform_graded`, set when the API assembles a queued run and forced
+  off on uploads), with `rpc` isolation. `POST /runs/{id}/regression-gate` takes a `RegressionGateRule` naming the baseline,
+  the grader version, a threshold, alpha and seed, runs a paired bootstrap over tasks, and blocks only when the whole interval of
+  the change is below minus the threshold. Not comparable runs (suite, dataset, tasks, grader, isolation) block; underpowered runs
+  (under 100 tasks or 5 samples per task) and baselines from another environment are refused with 409 and record nothing.
+  Slices (language and tags, 10 tasks or more) add warnings and never block. Decisions gain `baseline_id`, `delta` and `warnings`,
+  all omitted while empty so existing signatures hold; signing and audit now share `finalize`. Not done: advisory regression gates,
+  per-task baselines, re-baselining on a provider model change, and a way to retire a baseline.
 - Gates can require held-out tasks by tag (migration 0018). `HardGateRule.held_out_tags` (needs `require_held_out`) narrows the
   required held-out tasks to those carrying at least one of the tags; `held_out_graded` records how many were required. The
   dataset record now keeps each gradable held-out task's tags beside its id, so the API never reads an item. A tag that selects

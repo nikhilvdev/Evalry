@@ -2,13 +2,25 @@
 
 from fastapi import APIRouter
 
-from evalry.api.routers import datasets, gates, health, judges, labeling, monitoring, projects, runs, suites
+from evalry.api.routers import (
+    baselines,
+    datasets,
+    gates,
+    health,
+    judges,
+    labeling,
+    monitoring,
+    projects,
+    runs,
+    suites,
+)
 
 ROUTERS: list[APIRouter] = [
     health.router,
     projects.router,
     runs.router,
     suites.router,
+    baselines.router,
     datasets.router,
     judges.router,
     labeling.router,

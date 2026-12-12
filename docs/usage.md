@@ -120,6 +120,37 @@ a worker that read the items can vouch for it, so use a queued run of a suite bu
 
 The local `evalry gate` has no registry, so it refuses a rule that pins a dataset.
 
+### Gating on a regression against a baseline
+
+A hard gate asks "does this run pass?". A regression gate asks "is this run **worse than the one we approved**?", and it is the
+gate for prompt, model or agent changes, where nothing is simply right or wrong.
+
+1. **Approve a baseline.** `PUT /baselines/{id}` with `{"run_id": "...", "note": "..."}` (approver or higher). It records the
+   run, who approved it, when and in which environment, and never changes. Only a run the platform graded itself qualifies: an
+   uploaded run (`POST /runs`) is history and is refused, however it is labelled, and every result must have `rpc` isolation.
+   Production is the only environment whose baselines can gate production, so approve it from a production run.
+2. **Gate a new run against it.** `POST /runs/{run_id}/regression-gate` with a rule (approver or higher):
+
+```json
+{"rule": {"name": "nightly", "suite_version": "v1", "baseline_id": "release-1.4", "grader": "tests",
+          "grader_version": "2", "threshold": 0.02, "alpha": 0.05, "seed": 0}}
+```
+
+The primary metric is the per-task mean of that grader's score (a grader that did not run counts as 0). The gate takes the
+paired bootstrap interval of the change over tasks and **blocks only when the whole interval lies below minus `threshold`**;
+the same two runs and `seed` always give the same decision. The signed decision records `baseline_id` and the interval
+(`delta`: mean, lo, hi, n_tasks, min_samples). The rule names the baseline; there is no "latest".
+
+It blocks, without computing an interval, when the two runs are not comparable: another suite version, a different dataset,
+different tasks, a grader that did not run, a non-`rpc` result, or the run being the baseline itself. It **refuses** with `409`
+(nothing recorded) when it cannot decide: fewer than 100 tasks or 5 samples per task in either run, so a smoke run neither
+passes nor blocks a release; or a baseline approved in another environment. A judge can be the metric only while calibrated.
+
+**Slices warn, they do not gate.** For each language and tag among the suite's tasks with at least 10 tasks, the decision adds
+a warning if that slice's interval lies below minus the threshold. Only the declared primary metric can block.
+
+The local `evalry compare` still compares any two run files; it records nothing.
+
 ## 3. Run the server
 
 ```

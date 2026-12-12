@@ -287,6 +287,9 @@ uv run evalry dataset-validate --name worker@runner-1
 | Job failed with a generator error `401`, `403`, `429` or `502` | `401`: the worker's `EVALRY_GEN_TOKEN` does not match. `403`: the task's sensitivity is not allowed. `429` and `502`: the provider is limiting or failing; the job retries |
 | Gate blocks with "rpc" in the reason | The run was not graded with `rpc` isolation, so it cannot gate. Re-run with the default isolation |
 | `409` on a run request | The run is already recorded and immutable. Use a different generator name to run again |
+| Approving a baseline returns `409` "not graded by the platform" | The run was uploaded, or recorded before migration 0019 marked platform-graded runs. Request a new run and approve that |
+| A regression gate returns `409` "needs >= 100 tasks and >= 5 samples/task" | The run or its baseline is a smoke-tier run. Run the full suite with enough `samples`, or gate on a hard gate instead |
+| A regression gate returns `409` "approved in staging, so it cannot gate in production" | Baselines are per environment. Approve a baseline from a production run |
 | A dataset cannot be approved: "reference_validation did not run" | No `evalry dataset-validate` is running, or it cannot reach Postgres or Docker. Start it; the version is picked up within `--poll` seconds |
 | `dataset-validate` prints "a known-good check failed in the sandbox" or "Docker could not run the container" | The sandbox is not working (Docker down, image missing, node out of resources). Nothing was recorded; fix the node, the waiting versions are retried |
 | A dataset fails reference validation with "the stored items do not match the hash" | The stored items changed after creation. Do not use the version; restore it from backup and treat it as an incident |

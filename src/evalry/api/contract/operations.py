@@ -32,6 +32,10 @@ TAGS: list[dict[str, str]] = [
         "description": "Immutable suite versions: the tasks, including hidden tests, that a run executes.",
     },
     {
+        "name": "baselines",
+        "description": "Runs approved as the comparison point of regression gates, with who approved them and when.",
+    },
+    {
         "name": "datasets",
         "description": "Versioned datasets with provenance, splits, a review lifecycle and automatic quality checks. "
         "Held-out items are accepted but never returned.",
@@ -78,7 +82,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "adjudicate_label": ("labeling", "Adjudicate a disagreement"),
     "label_status": ("labeling", "Get a batch's status"),
     "export_labels": ("labeling", "Export golden labels"),
+    "approve_baseline": ("baselines", "Approve a run as a baseline"),
+    "list_baselines": ("baselines", "List baselines"),
+    "get_baseline": ("baselines", "Get a baseline"),
     "record_gate_decision": ("gates", "Record a gate decision"),
+    "record_regression_decision": ("gates", "Record a regression gate decision"),
     "get_decision": ("gates", "Get a gate decision"),
     "open_dispute": ("gates", "Dispute a blocking decision"),
     "get_dispute": ("gates", "Get a dispute"),

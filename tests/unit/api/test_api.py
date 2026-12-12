@@ -368,6 +368,7 @@ def test_run_request_flows_from_api_through_a_worker_to_a_stored_run(env: Env) -
     assert status["state"] == "done" and status["recorded"]
     run = env.client.get(f"{base}/runs/{run_id}", headers=env.h("acme-viewer")).json()
     assert run["suite_version"] == "v1" and [x["sample"] for x in run["results"]] == [0, 1]
+    assert run["platform_graded"] is True  # assembled from the workers' results, so it may become a baseline
     assert (
         env.client.get(f"{base}/run-requests/{run_id}", headers=author).json()["state"] == "done"
     )  # polling again is harmless

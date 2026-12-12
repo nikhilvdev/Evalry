@@ -5,6 +5,7 @@ from pydantic import Field
 from evalry.api.schemas.common import NEXT, Body
 from evalry.evalops import disputes
 from evalry.gates.hard import GateException, HardGateRule
+from evalry.gates.regression import RegressionGateRule
 
 
 class GateRequest(Body):
@@ -16,6 +17,10 @@ class GateRequest(Body):
         default=None,
         description="Apply the exceptions an approver granted when resolving the dispute on this decision.",
     )
+
+
+class RegressionGateRequest(Body):
+    rule: RegressionGateRule
 
 
 class DisputeRequest(Body):

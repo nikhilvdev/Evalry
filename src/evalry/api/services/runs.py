@@ -27,7 +27,8 @@ def import_run(scope: ScopedStore, project_id: str, record: RunRecord) -> None:
                 f"The run claims dataset {d.dataset_id!r} version {d.version!r} with a content hash that is not the approved "
                 "one. Copy the hash from the dataset version, or run without a dataset."
             )
-    scope.put_run(project_id, record)
+    # Whatever the body says, an uploaded run was not graded by the platform: it is history, never a baseline.
+    scope.put_run(project_id, record.model_copy(update={"platform_graded": False}))
 
 
 def request_run(
@@ -104,7 +105,10 @@ def run_status(scope: ScopedStore, ctx: AppContext, project_id: str, run_id: str
 
 def _record(queue: JobStore, jobs: list[Job], run_id: str) -> RunRecord:
     jobs = sorted(jobs, key=lambda j: (j.task_id, j.sample))
-    return collect(
+    record = collect(
         queue, jobs, run_id=run_id, suite_version=jobs[0].suite_version, started_at=datetime.now(UTC),
         dataset=jobs[0].dataset,
     )  # fmt: skip
+    return record.model_copy(
+        update={"platform_graded": True}
+    )  # assembled here from the workers' results, not uploaded

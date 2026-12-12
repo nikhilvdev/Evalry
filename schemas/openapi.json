@@ -1442,6 +1442,375 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/baselines/{baseline_id}": {
+      "put": {
+        "summary": "Approve a run as a baseline",
+        "description": "Approve a run as a baseline (approver or higher). It is recorded with who approved it, when and in which environment,\nand never changes. Only a run the platform graded itself qualifies; the same request again is a safe retry.",
+        "operationId": "approveBaseline",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[a-z0-9][a-z0-9-]{0,62}",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "baseline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Baseline Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BaselineRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Baseline"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The identical version already existed: nothing changed. Safe to retry a PUT."
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already exists or its state does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "baselines"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "summary": "Get a baseline",
+        "operationId": "getBaseline",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[a-z0-9][a-z0-9-]{0,62}",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "baseline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Baseline Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Baseline"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "baselines"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/baselines": {
+      "get": {
+        "summary": "List baselines",
+        "operationId": "listBaselines",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[a-z0-9][a-z0-9-]{0,62}",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Items per page, 1 to 200 (default 50).",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Items per page, 1 to 200 (default 50)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page. Omit it for the first page.",
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page. Omit it for the first page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaselinePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The cursor is not valid; start again without one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "baselines"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/projects/{project_id}/datasets": {
       "get": {
         "summary": "List datasets",
@@ -3894,6 +4263,132 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/runs/{run_id}/regression-gate": {
+      "post": {
+        "summary": "Record a regression gate decision",
+        "description": "Gate a run against an approved baseline: block when the whole interval of the change in the primary metric lies below\nminus the threshold. Needs at least 100 tasks and 5 samples per task in both runs, else `409` and nothing is recorded.",
+        "operationId": "recordRegressionDecision",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[a-z0-9][a-z0-9-]{0,62}",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegressionGateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateDecision"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already exists or its state does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "gates"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/projects/{project_id}/decisions/{decision_id}": {
       "get": {
         "summary": "Get a gate decision",
@@ -5272,6 +5767,62 @@
         "type": "object",
         "title": "AgentSpec",
         "description": "Limits for a tier 4 task; reaching one ends the run and is recorded as a failure category."
+      },
+      "Baseline": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "BaselinePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Baseline"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass this as `cursor` to get the next page; null on the last page."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BaselinePage"
+      },
+      "BaselineRequest": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Run Id",
+            "description": "A run the platform graded itself; an uploaded run cannot be a baseline."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "description": "Why this run is the comparison point.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "BaselineRequest"
       },
       "CalibrationPage": {
         "properties": {
@@ -7375,6 +7926,125 @@
         "title": "Provenance",
         "description": "Where an item came from. Production data never enters a dataset: use synthetic or masked equivalents."
       },
+      "RegressionDelta": {
+        "properties": {
+          "mean": {
+            "type": "number",
+            "title": "Mean"
+          },
+          "lo": {
+            "type": "number",
+            "title": "Lo"
+          },
+          "hi": {
+            "type": "number",
+            "title": "Hi"
+          },
+          "alpha": {
+            "type": "number",
+            "title": "Alpha",
+            "description": "The interval is the (1 - alpha) bootstrap interval over tasks."
+          },
+          "n_tasks": {
+            "type": "integer",
+            "title": "N Tasks"
+          },
+          "min_samples": {
+            "type": "integer",
+            "title": "Min Samples",
+            "description": "The fewest samples any task had in either run."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mean",
+          "lo",
+          "hi",
+          "alpha",
+          "n_tasks",
+          "min_samples"
+        ],
+        "title": "RegressionDelta",
+        "description": "What a regression gate measured: the change in the primary metric versus the baseline, with its interval (plan §6)."
+      },
+      "RegressionGateRequest": {
+        "properties": {
+          "rule": {
+            "$ref": "#/components/schemas/RegressionGateRule"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rule"
+        ],
+        "title": "RegressionGateRequest"
+      },
+      "RegressionGateRule": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "suite_version": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Suite Version",
+            "description": "The approved, immutable suite version both runs are of."
+          },
+          "baseline_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Baseline Id",
+            "description": "The approved baseline to compare with; never 'the latest run'."
+          },
+          "grader": {
+            "type": "string",
+            "title": "Grader",
+            "default": "tests"
+          },
+          "grader_version": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Grader Version",
+            "description": "The primary metric is this grader version's score."
+          },
+          "threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Threshold",
+            "description": "Block when the whole interval of the change is below minus this."
+          },
+          "alpha": {
+            "type": "number",
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Alpha",
+            "description": "The interval is the (1 - alpha) bootstrap interval.",
+            "default": 0.05
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "description": "Fixes the bootstrap, so the same two runs always give the same decision.",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "suite_version",
+          "baseline_id",
+          "grader_version",
+          "threshold"
+        ],
+        "title": "RegressionGateRule",
+        "description": "What a candidate run must not do relative to an approved baseline. Names the baseline, never \"latest\"."
+      },
       "RepoSpec": {
         "properties": {
           "snapshot": {
@@ -7620,6 +8290,12 @@
             "title": "Held Out",
             "description": "Ids of the held-out tasks a worker graded in this run. Only a run graded by a worker can carry them.",
             "default": []
+          },
+          "platform_graded": {
+            "type": "boolean",
+            "title": "Platform Graded",
+            "description": "True only for a run the platform itself assembled from jobs its workers graded. An uploaded run is never platform-graded, whatever it says, so it cannot serve as an approved baseline.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -8549,6 +9225,10 @@
     {
       "name": "suites",
       "description": "Immutable suite versions: the tasks, including hidden tests, that a run executes."
+    },
+    {
+      "name": "baselines",
+      "description": "Runs approved as the comparison point of regression gates, with who approved them and when."
     },
     {
       "name": "datasets",

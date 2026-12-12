@@ -1,9 +1,9 @@
 """Recording a gate decision."""
 
 from evalry.access import ScopedStore
-from evalry.access.service import gate_run
+from evalry.access.service import gate_regression, gate_run
 from evalry.api.core.deps import AppContext
-from evalry.api.schemas.gates import GateRequest
+from evalry.api.schemas.gates import GateRequest, RegressionGateRequest
 from evalry.gates.hard import GateDecision
 
 
@@ -21,3 +21,12 @@ def record_gate_decision(
         scope, project_id, run_id, body.rule, environment=ctx.environment, key=ctx.gate_key, audit=ctx.audit,
         exceptions=[*body.exceptions, *granted],
     )  # fmt: skip
+
+
+def record_regression_decision(
+    scope: ScopedStore, ctx: AppContext, project_id: str, run_id: str, body: RegressionGateRequest
+) -> GateDecision:
+    """Gate a stored run against an approved baseline. The environment and the signing key come from server configuration."""
+    return gate_regression(
+        scope, project_id, run_id, body.rule, environment=ctx.environment, key=ctx.gate_key, audit=ctx.audit
+    )

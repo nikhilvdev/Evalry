@@ -19,6 +19,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.baseline import Baseline
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
 from evalry.schemas import RunRecord, SuiteSource, Task
@@ -186,6 +187,31 @@ class PostgresBackend:
         return [GateDecision.model_validate(r[0]) for r in rows]
 
     # -- judge calibrations (append-only) -----------------------------------------------------------------------------
+
+    def put_baseline(self, tenant_id: str, project_id: str, baseline: Baseline) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO baselines (tenant_id, project_id, baseline_id, run_id, environment, baseline, approved_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (tenant_id, project_id, baseline.baseline_id, baseline.run_id, baseline.environment,
+                 Jsonb(baseline.model_dump(mode="json")), baseline.approved_at),
+            ).rowcount == 1  # fmt: skip
+
+    def get_baseline(self, tenant_id: str, project_id: str, baseline_id: str) -> Baseline | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT baseline FROM baselines WHERE tenant_id = %s AND project_id = %s AND baseline_id = %s",
+                (tenant_id, project_id, baseline_id),
+            ).fetchone()
+        return None if row is None else Baseline.model_validate(row[0])
+
+    def list_baselines(self, tenant_id: str, project_id: str) -> list[Baseline]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT baseline FROM baselines WHERE tenant_id = %s AND project_id = %s ORDER BY baseline_id COLLATE "C"',
+                (tenant_id, project_id),
+            ).fetchall()
+        return [Baseline.model_validate(r[0]) for r in rows]
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._tx(tenant_id) as c:

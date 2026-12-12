@@ -195,7 +195,12 @@ class RunRecord(_Strict, OmitsWhenEmpty):
         default=[],
         description="Ids of the held-out tasks a worker graded in this run. Only a run graded by a worker can carry them.",
     )
-    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset", "held_out")
+    platform_graded: bool = Field(
+        default=False,
+        description="True only for a run the platform itself assembled from jobs its workers graded. An uploaded run is never "
+        "platform-graded, whatever it says, so it cannot serve as an approved baseline.",
+    )
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset", "held_out", "platform_graded")
 
 
 def load_task(path: Path) -> Task:

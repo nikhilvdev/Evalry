@@ -96,6 +96,17 @@ class GateException(_Frozen):
     expires_at: datetime
 
 
+class RegressionDelta(_Frozen):
+    """What a regression gate measured: the change in the primary metric versus the baseline, with its interval (plan §6)."""
+
+    mean: float
+    lo: float
+    hi: float
+    alpha: float = Field(description="The interval is the (1 - alpha) bootstrap interval over tasks.")
+    n_tasks: int
+    min_samples: int = Field(description="The fewest samples any task had in either run.")
+
+
 class GateDecision(_Frozen, OmitsWhenEmpty):
     decision_id: str
     gate: str
@@ -115,8 +126,22 @@ class GateDecision(_Frozen, OmitsWhenEmpty):
         default=None,
         description="How many held-out tasks the run was required to cover, and did. Set only by a rule that requires it.",
     )
+    baseline_id: str | None = Field(
+        default=None, description="The approved baseline a regression gate compared with."
+    )
+    delta: RegressionDelta | None = None
+    warnings: list[str] = Field(
+        default=[],
+        description="Findings that do not change the outcome, such as a regression within one slice.",
+    )
     signature: str = ""
-    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset", "held_out_graded")
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = (
+        "dataset",
+        "held_out_graded",
+        "baseline_id",
+        "delta",
+        "warnings",
+    )
 
 
 def _canonical(decision: GateDecision) -> bytes:
@@ -133,6 +158,37 @@ def sign(decision: GateDecision, key: bytes) -> GateDecision:
 def verify(decision: GateDecision, key: bytes) -> bool:
     expected = hmac.new(key, _canonical(decision), hashlib.sha256).hexdigest()
     return hmac.compare_digest(decision.signature, expected)
+
+
+def finalize(
+    decision: GateDecision,
+    *,
+    key: bytes | None,
+    audit: AuditLog,
+    environment: Environment,
+    project_id: str,
+    tenant_id: str | None,
+) -> GateDecision:
+    """Sign a decision (when there is a key) and write it to the audit log. Every kind of gate decision ends here, so they
+    are signed and audited the same way: only production records an official decision, anything else a rehearsal."""
+    if key:
+        decision = sign(decision, key)
+    audit.append(
+        decision.actor,
+        "gate.decided" if environment == "production" else "gate.rehearsed",
+        f"{project_id}/{decision.gate}",
+        source="gate",
+        tenant_id=tenant_id,
+        project_id=project_id,
+        details={
+            "decision_id": decision.decision_id,
+            "run_id": decision.run_id,
+            "outcome": decision.outcome,
+            "environment": environment,
+            "signed": str(bool(key)).lower(),
+        },
+    )
+    return decision
 
 
 def decide(
@@ -272,23 +328,8 @@ def decide(
         dataset=rule.dataset,
         held_out_graded=len(expected_held_out or []) if rule.require_held_out else None,
     )
-    if key:
-        decision = sign(decision, key)
-    action = "gate.decided" if environment == "production" else "gate.rehearsed"
-    audit.append(
-        actor,
-        action,
-        f"{project_id}/{rule.name}",
-        source="gate",
-        tenant_id=tenant_id,
-        project_id=project_id,
-        details={
-            "decision_id": decision.decision_id,
-            "run_id": decision.run_id,
-            "outcome": decision.outcome,
-            "environment": environment,
-            "signed": str(bool(key)).lower(),
-        },
+    decision = finalize(
+        decision, key=key, audit=audit, environment=environment, project_id=project_id, tenant_id=tenant_id
     )
     for e in waived:
         audit.append(
