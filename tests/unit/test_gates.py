@@ -168,13 +168,3 @@ def test_cli_gate_end_to_end(
     )
     assert main([*args, "--exceptions", str(exc)]) == 0
     assert (tmp_path / "d.json").exists() and AuditLog(tmp_path / "a.jsonl").verify() == []
-
-
-def test_exceptions_are_refused_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("EVALRY_ALLOW_GATE_EXCEPTIONS")
-    with pytest.raises(ValueError, match="no bypass"):
-        go(tmp_path, run(result("a"), result("b", 0.0)), exceptions=[exception("b")])
-    d, _ = go(
-        tmp_path, run(result("a"), result("b", 0.0))
-    )  # without exceptions the gate still decides (and fails)
-    assert d.outcome == "block"

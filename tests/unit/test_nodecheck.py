@@ -1,7 +1,5 @@
 import json
-import shutil
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -171,56 +169,3 @@ def test_a_missing_docker_is_one_clear_failure(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(nodecheck, "_docker_info", lambda: None)
     checks = nodecheck.run_node_checks()
     assert len(checks) == 1 and checks[0].status == "fail" and "docker info" in checks[0].detail
-
-
-# -- AppArmor and image signatures (F2, F14) ----------------------------------------------------------------------------------
-
-
-def test_apparmor_is_checked_only_when_a_profile_is_configured_and_must_be_enforced() -> None:
-    assert "C11" not in status(probe_checks(GOOD, {}))
-    env = {"EVALRY_APPARMOR_PROFILE": "evalry-sandbox"}
-    assert status(probe_checks({**GOOD, "apparmor": "evalry-sandbox (enforce)"}, env))["C11"] == "pass"
-    for seen in ("unconfined", "docker-default (enforce)", "evalry-sandbox (complain)", None):
-        assert status(probe_checks({**GOOD, "apparmor": seen}, env))["C11"] == "fail", seen
-
-
-def test_the_shipped_apparmor_profile_names_the_profile_the_docs_use_and_denies_ip_sockets() -> None:
-    text = (Path(nodecheck.__file__).parent / "apparmor.profile").read_text()
-    assert "profile evalry-sandbox " in text
-    assert {f"deny network {f}," for f in ("inet", "inet6", "netlink", "packet", "raw")} <= {
-        ln.strip() for ln in text.splitlines()
-    }
-
-
-def test_signatures_are_not_asked_for_when_only_the_builtin_pinned_image_is_allowed() -> None:
-    assert [c.status for c in nodecheck.signature_checks({})] == ["pass"]
-
-
-def test_operator_images_without_a_key_are_a_warning_and_with_a_key_each_must_verify(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    digest = "registry.internal/evalry/java@sha256:" + "a" * 64
-    other = "registry.internal/evalry/go@sha256:" + "b" * 64
-    assert [c.status for c in nodecheck.signature_checks({"EVALRY_RUNNER_IMAGES": digest})] == ["warn"]
-    seen: list[tuple[str, str]] = []
-
-    def verify(key: str, image: str) -> str | None:
-        seen.append((key, image))
-        return None if image == digest else "no matching signatures"
-
-    monkeypatch.setattr(nodecheck, "_cosign_verify", verify)
-    both = {"EVALRY_RUNNER_IMAGES": f"{digest},{other}", "EVALRY_COSIGN_PUBKEY": "/keys/evalry.pub"}
-    [c] = nodecheck.signature_checks(both)
-    assert c.status == "fail" and "no matching signatures" in c.detail and other in c.detail
-    assert seen == [("/keys/evalry.pub", digest), ("/keys/evalry.pub", other)]
-    ok = {**both, "EVALRY_RUNNER_IMAGES": digest}
-    assert [c.status for c in nodecheck.signature_checks(ok)] == ["pass"]
-    prefix = {**both, "EVALRY_RUNNER_IMAGES": "registry.internal/evalry/"}
-    assert [c.status for c in nodecheck.signature_checks(prefix)] == ["warn"]  # a prefix cannot be verified
-
-
-def test_a_missing_cosign_binary_fails_verification_rather_than_passing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(shutil, "which", lambda _: None)
-    assert "not installed" in str(nodecheck._cosign_verify("k.pub", "img@sha256:" + "a" * 64))

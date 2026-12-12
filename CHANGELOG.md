@@ -1,21 +1,7 @@
 # Changelog
 ## Unreleased
 
-### Changed
-- Gate exceptions are refused unless `EVALRY_ALLOW_GATE_EXCEPTIONS=1` (policy: no bypass). With exceptions set and the switch
-  off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
-
 ### Added
-- Escape tests for output flooding (R5), memory fill (R3), disk fill (R4), the cloud metadata endpoint (N2) and orphaned
-  containers past their deadline (H9). `node-check` on Docker Desktop: 14 pass, 0 fail, 1 warn (H3). Trivy scan of the four
-  pinned images (2026-12-12) found fixable HIGH/CRITICAL findings in all of them and the newest upstream tags have them too:
-  an accepted-risk decision is still open (F14).
-- Security review follow-ups. Per-tenant worker roles (migration 0010): a login in `evalry_worker_scoped` mapped to a tenant in
-  `worker_tenants` sees only that tenant's jobs and suites, and `PostgresJobQueue` accepts it for claiming. Image signing:
-  `deploy/sign-images.sh` (cosign, by digest) and `node-check` item S4 verifying operator-added images against
-  `EVALRY_COSIGN_PUBKEY`. AppArmor: `runner/apparmor.profile` (Docker's template with IP, netlink, packet and raw sockets
-  denied) and `node-check` item C11 when `EVALRY_APPARMOR_PROFILE` is set. The AppArmor profile and cosign flow have not run on a
-  Linux node.
 - Scoring: `evalry.scoring` (composite with hard floors, unbiased `pass_at_k`, per-task stats) and `evalry.compare` (seeded
   paired bootstrap, regression gate that refuses underpowered runs).
 - Docker sandbox runner (`evalry.runner`) for untrusted code: pinned image digest, no network, non-root, read-only root, capped
