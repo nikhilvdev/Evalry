@@ -176,27 +176,23 @@ def _kill_and_wait(*names: str, wait_s: float = 10) -> None:
     ``docker kill`` returns before ``--rm`` has finished removing the container; callers that check for leftovers (or start
     the next job against a resource limit) would otherwise race with the removal.
     """
-    try:
-        for n in names:
-            subprocess.run(["docker", "kill", n], check=False, capture_output=True, timeout=15)
-        deadline = time.monotonic() + wait_s
-        while time.monotonic() < deadline:
-            left = [
-                n
-                for n in names
-                if subprocess.run(
-                    ["docker", "ps", "-aq", "--filter", f"name=^{n}$"],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                ).stdout.strip()
-            ]
-            if not left:
-                return
-            time.sleep(0.05)
-    except subprocess.TimeoutExpired:
-        pass  # a Docker daemon that stops answering must not hang the worker; the warning below and the reaper cover it
+    for n in names:
+        subprocess.run(["docker", "kill", n], check=False, capture_output=True)
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        left = [
+            n
+            for n in names
+            if subprocess.run(
+                ["docker", "ps", "-aq", "--filter", f"name=^{n}$"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        ]
+        if not left:
+            return
+        time.sleep(0.05)
     log.warn("container still present after kill", containers=",".join(names))  # noqa: G010 (LogQuill API)
 
 
@@ -424,9 +420,6 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     timed_out = t.poll() is None and not violation
     # The run is over: never leave either container behind.
     still_running = [names[k] for k in ("s", "t") if procs[k].poll() is None]
-    for p in procs.values():
-        if p.poll() is None:
-            p.kill()  # first: a client blocked on a full pipe stops Docker finishing the removal (killing it does not stop the container)
     if still_running:
         _kill_and_wait(*still_running)
     for p in procs.values():

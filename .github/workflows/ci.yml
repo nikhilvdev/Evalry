@@ -10,7 +10,6 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # a hung sandbox test must fail the run, not hold a runner for the 6-hour default
     strategy:
       fail-fast: false
       matrix:

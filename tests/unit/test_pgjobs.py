@@ -138,39 +138,6 @@ def test_tenants_are_isolated_and_only_workers_can_claim(db: PgDb) -> None:
             q.close()
 
 
-def test_a_scoped_worker_sees_and_claims_only_its_own_tenant(db: PgDb) -> None:
-    enqueue(db, job("a", tenant="acme"), job("g", tenant="globex"))
-    with psycopg.connect(db.admin_dsn, autocommit=True) as c:
-        c.execute(
-            "INSERT INTO worker_tenants VALUES ('evalry_w_acme', 'acme'), ('evalry_w_globex', 'globex')"
-        )
-        c.execute(
-            "INSERT INTO suites (tenant_id, project_id, suite_version, tasks, content_hash, created_by) "
-            "VALUES ('globex', 'app', 'v1', '[]', repeat('a', 64), 'x')"
-        )
-    acme = PostgresJobQueue(db.scoped_worker_dsn("acme"))
-    try:
-        first = acme.claim()
-        assert first is not None and first.tenant_id == "acme"
-        assert acme.claim() is None  # globex's queued job is invisible, not merely skipped
-        with pytest.raises(KeyError):
-            acme.suite_tasks("globex", "app", "v1")
-        with psycopg.connect(db.scoped_worker_dsn("acme")) as c:
-            assert c.execute("SELECT tenant_id FROM worker_tenants").fetchall() == [("acme",)]
-            assert c.execute("SELECT count(*) FROM jobs WHERE tenant_id = 'globex'").fetchone() == (0,)
-    finally:
-        acme.close()
-
-
-def test_a_scoped_role_with_no_mapping_sees_nothing(db: PgDb) -> None:
-    enqueue(db, job("a", tenant="acme"))
-    q = PostgresJobQueue(db.scoped_worker_dsn("acme"))
-    try:
-        assert q.claim() is None
-    finally:
-        q.close()
-
-
 def test_roles_are_checked_at_connect_time(db: PgDb) -> None:
     with pytest.raises(UnsafeConnection, match="evalry_worker"):
         PostgresJobQueue(db.app_dsn)

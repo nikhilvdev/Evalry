@@ -2,8 +2,7 @@
 
 Two ways to connect, chosen by ``tenant_id``. With one, the connection is bound to that tenant by row-level security (the API's
 view: enqueue and read its own jobs). Without one, the connection must be the ``evalry_worker`` role, which claims across
-tenants (or a member of ``evalry_worker_scoped``, which sees only the tenants mapped to it in 0010); the database grants these
-roles this table and nothing else. Claims are serialised by an advisory lock so concurrency and
+tenants; the database grants that role this table and nothing else. Claims are serialised by an advisory lock so concurrency and
 budget limits hold across processes, and each holds a lease: if a worker dies, the next claim requeues its job (0003_jobs.sql).
 shortcut: no heartbeat, so a single job must finish within ``lease_s``; add one before jobs can run longer than that.
 """
@@ -52,19 +51,16 @@ class PostgresJobQueue:
         try:
             with self._pool.connection() as conn:
                 row = conn.execute(
-                    "SELECT rolsuper OR rolbypassrls, current_user, "
-                    "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'evalry_worker_scoped') "
-                    "THEN pg_has_role(current_user, 'evalry_worker_scoped', 'member') ELSE false END "
-                    "FROM pg_roles WHERE rolname = current_user"
+                    "SELECT rolsuper OR rolbypassrls, current_user FROM pg_roles WHERE rolname = current_user"
                 ).fetchone()
             if row is None or row[0]:
                 raise UnsafeConnection(
                     f"Database role {row[1] if row else '?'!r} is a superuser or has BYPASSRLS, so tenant isolation would "
-                    "not apply. Connect as evalry_app (tenant-bound), evalry_worker or a scoped worker role."
+                    "not apply. Connect as evalry_app (tenant-bound) or evalry_worker."
                 )
-            if tenant_id is None and row[1] != "evalry_worker" and not row[2]:
+            if tenant_id is None and row[1] != "evalry_worker":
                 raise UnsafeConnection(
-                    f"Claiming needs the evalry_worker role or a member of evalry_worker_scoped, not {row[1]!r}. "
+                    f"Claiming across tenants needs the evalry_worker role, not {row[1]!r}. "
                     "Pass tenant_id for a tenant-scoped view."
                 )
         except BaseException:

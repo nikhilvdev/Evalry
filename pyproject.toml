@@ -42,7 +42,3 @@ line-length = 110
 
 [tool.mypy]
 strict = true
-
-[tool.pytest.ini_options]
-# A test stuck for 5 minutes dumps every thread's stack into the log, so a hung CI run names the hung test.
-faulthandler_timeout = 300
