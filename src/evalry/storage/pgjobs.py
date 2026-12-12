@@ -18,17 +18,34 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.scheduler.jobs import Job, Priority, ProjectLimits, Stage, State
-from evalry.schemas import SampleResult, Task
+from evalry.schemas import DatasetRef, SampleResult, Task
 from evalry.storage.pgstore import UnsafeConnection
 
 _CLAIM_LOCK = 7_461_922_002  # arbitrary constant shared by every Evalry worker
-_COLS = "tenant_id, key, project_id, task_id, sample, stage, priority, state, attempts, max_attempts, error, result, run_id, suite_version"
+_COLS = "tenant_id, key, project_id, task_id, sample, stage, priority, state, attempts, max_attempts, error, result, run_id, suite_version, dataset, held_out"
 
 
 def _job(row: tuple[Any, ...]) -> Job:
-    t, key, project, task, sample, stage, prio, state, attempts, max_attempts, error, result, run, suite = row
+    (
+        t,
+        key,
+        project,
+        task,
+        sample,
+        stage,
+        prio,
+        state,
+        attempts,
+        max_attempts,
+        error,
+        result,
+        run,
+        suite,
+        dataset,
+        held_out,
+    ) = row
     return Job(
-        run_id=run, suite_version=suite, key=key, tenant_id=t, project_id=project, task_id=task, sample=sample, stage=Stage(stage),
+        run_id=run, suite_version=suite, held_out=held_out, dataset=DatasetRef.model_validate(dataset) if dataset else None, key=key, tenant_id=t, project_id=project, task_id=task, sample=sample, stage=Stage(stage),
         priority=Priority(prio), state=State(state), attempts=attempts, max_attempts=max_attempts, error=error,
         result=SampleResult.model_validate(result) if result is not None else None,
     )  # fmt: skip
@@ -105,10 +122,11 @@ class PostgresJobQueue:
         """Idempotent: an existing key returns the stored job untouched, whatever its state."""
         with self._tx() as conn:
             conn.execute(
-                "INSERT INTO jobs (tenant_id, key, project_id, task_id, sample, stage, priority, max_attempts, run_id, suite_version) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, key) DO NOTHING",
+                "INSERT INTO jobs (tenant_id, key, project_id, task_id, sample, stage, priority, max_attempts, run_id, suite_version, dataset, held_out) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, key) DO NOTHING",
                 (job.tenant_id, job.key, job.project_id, job.task_id, job.sample, job.stage.value,
-                 int(job.priority), job.max_attempts, job.run_id, job.suite_version),
+                 int(job.priority), job.max_attempts, job.run_id, job.suite_version,
+                 Jsonb(job.dataset.model_dump()) if job.dataset else None, job.held_out),
             )  # fmt: skip
             row = conn.execute(
                 f"SELECT {_COLS} FROM jobs WHERE tenant_id = %s AND key = %s",

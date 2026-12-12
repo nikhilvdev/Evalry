@@ -15,7 +15,7 @@ cd "$here/.."   # the repository root, so the paths below resolve wherever the s
 # The images that run untrusted code or hold keys: the sandbox image, and the bases of the generator and judge image.
 images=("$(python3 - <<'PY'
 import re, pathlib
-print(re.search(r'PYTHON_IMAGE = "([^"]+)"', pathlib.Path("src/evalry/images.py").read_text()).group(1))
+print(re.search(r'PYTHON_IMAGE = "([^"]+)"', pathlib.Path("src/evalry/runner/images.py").read_text()).group(1))
 PY
 )")
 while read -r ref; do images+=("$ref"); done < <(grep -E '^FROM ' "$here/Dockerfile.generator" | awk '{print $2}')

@@ -35,6 +35,9 @@ task YAML ──> suite (immutable version) ──> jobs (task x sample) ──>
 | Sandbox | Two-container grading | `evalry.runner` |
 | Queue and workers | Idempotent jobs, priority, per-project concurrency and budget, leases | `evalry.scheduler`, `evalry.storage.pgjobs` |
 | Storage | PostgreSQL (row-level security, immutable runs, decisions, suites, audit), content-addressed object storage | `evalry.storage` |
+| Datasets | Versioned datasets with provenance and splits, a review lifecycle, and automatic quality checks on every new version | `evalry.datasets` |
+| Eval operations | Human labeling, disputes of a blocking decision, eval health, production monitoring | `evalry.evalops` |
+| Task sources | Repository task snapshots and workspaces, and the one definition of a safe path | `evalry.tasks` |
 | Gates | Hard gate with exceptions that need a named approver and an expiry | `evalry.gates` |
 | Audit | Hash-chained log, one chain per tenant | `evalry.audit` |
 

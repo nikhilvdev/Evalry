@@ -10,13 +10,17 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.db import migrate
 from evalry.storage.pgstore import PostgresBackend
+from tests.helpers.api import Env
 
 PG_IMAGE = "postgres:16-alpine"
 
@@ -144,3 +148,14 @@ def backend(request: pytest.FixtureRequest) -> Iterator[Backend]:
         yield pg
     finally:
         pg.close()
+
+
+@pytest.fixture(scope="module")
+def keypair() -> tuple[Any, Any]:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return private, private.public_key()
+
+
+@pytest.fixture
+def env(tmp_path: Path, keypair: tuple[Any, Any]) -> Iterator[Env]:
+    yield Env(tmp_path, keypair)

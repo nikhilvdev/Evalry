@@ -6,16 +6,30 @@ import hashlib
 import json
 import threading
 from datetime import datetime
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
-from evalry.dataset_checks import CheckReport
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
-from evalry.disputes import Dispute, Resolution
+from evalry.datasets.checks import CheckReport
+from evalry.evalops.disputes import Dispute, Resolution
+from evalry.evalops.labeling import Label, LabelBatch
+from evalry.evalops.monitoring import Closure, Incident, Signal
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.labeling import Label, LabelBatch
-from evalry.monitoring import Closure, Incident, Signal
-from evalry.schemas import RunRecord, Task
+from evalry.schemas import RunRecord, SuiteSource, Task
+
+
+class PendingValidation(NamedTuple):
+    """A dataset version that is waiting for the sandbox checks only a worker can run."""
+
+    tenant_id: str
+    project_id: str
+    dataset_id: str
+    version: str
+
+
+def awaits_reference_validation(report: CheckReport) -> bool:
+    """Does this report still owe the reference-validation result? (It says ``not_run``: no sandbox runner was available.)"""
+    return any(r.check == "reference_validation" and r.status == "not_run" for r in report.results)
 
 
 def suite_hash(tasks: list[Task]) -> str:
@@ -50,12 +64,20 @@ class Backend(Protocol):
     def list_runs(self, tenant_id: str, project_id: str) -> list[str]: ...
     def put_decision(self, tenant_id: str, project_id: str, decision: GateDecision) -> bool: ...
     def put_suite(
-        self, tenant_id: str, project_id: str, version: str, tasks: list[Task], created_by: str
+        self,
+        tenant_id: str,
+        project_id: str,
+        version: str,
+        tasks: list[Task],
+        created_by: str,
+        source: SuiteSource | None = None,
     ) -> str | None:
-        """Store an immutable suite version and return its content hash, or None if the version already exists."""
+        """Store an immutable suite version and return its content hash, or None if the version already exists.
+        ``source`` is the approved dataset version the tasks were built from, if any."""
         ...
 
     def get_suite(self, tenant_id: str, project_id: str, version: str) -> list[Task] | None: ...
+    def get_suite_source(self, tenant_id: str, project_id: str, version: str) -> SuiteSource | None: ...
     def list_suites(self, tenant_id: str, project_id: str) -> list[str]: ...
     def get_decision(self, tenant_id: str, project_id: str, decision_id: str) -> GateDecision | None: ...
     def list_decisions(self, tenant_id: str, project_id: str) -> list[GateDecision]:
@@ -150,6 +172,16 @@ class Backend(Protocol):
         """Oldest first."""
         ...
 
+    def list_pending_validations(self, limit: int) -> list["PendingValidation"]:
+        """Worker side: versions whose latest report says reference validation did not run, oldest first. A scoped worker sees
+        only the tenants it serves; the API role sees none."""
+        ...
+
+    def complete_validation(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        """Append ``report`` only if the version is still waiting for reference validation. False when another worker filed
+        first (or the version is not waiting), so two workers never record two verdicts."""
+        ...
+
 
 class MemoryBackend:
     """For tests, local development and fake-provider environments. State is lost on restart."""
@@ -162,6 +194,7 @@ class MemoryBackend:
         self._runs: dict[tuple[str, str, str], RunRecord] = {}
         self._decisions: dict[tuple[str, str, str], GateDecision] = {}
         self._suites: dict[tuple[str, str, str], list[Task]] = {}
+        self._suite_sources: dict[tuple[str, str, str], SuiteSource] = {}
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._signals: dict[tuple[str, str, str], Signal] = {}
         self._incidents: dict[tuple[str, str, str], Incident] = {}
@@ -239,14 +272,26 @@ class MemoryBackend:
             return self._decisions.get((tenant_id, project_id, decision_id))
 
     def put_suite(
-        self, tenant_id: str, project_id: str, version: str, tasks: list[Task], created_by: str
+        self,
+        tenant_id: str,
+        project_id: str,
+        version: str,
+        tasks: list[Task],
+        created_by: str,
+        source: SuiteSource | None = None,
     ) -> str | None:
         with self._lock:
             key = (tenant_id, project_id, version)
             if key in self._suites:
                 return None
             self._suites[key] = list(tasks)
+            if source:
+                self._suite_sources[key] = source
             return suite_hash(tasks)
+
+    def get_suite_source(self, tenant_id: str, project_id: str, version: str) -> SuiteSource | None:
+        with self._lock:
+            return self._suite_sources.get((tenant_id, project_id, version))
 
     def get_suite(self, tenant_id: str, project_id: str, version: str) -> list[Task] | None:
         with self._lock:
@@ -364,6 +409,24 @@ class MemoryBackend:
     ) -> list[CheckReport]:
         with self._lock:
             return list(self._check_reports.get((tenant_id, project_id, dataset_id, version), []))
+
+    def _waiting(self, key: tuple[str, str, str, str]) -> bool:
+        reports = self._check_reports.get(key)
+        return bool(reports and awaits_reference_validation(reports[-1]))
+
+    def list_pending_validations(self, limit: int) -> list["PendingValidation"]:
+        with self._lock:
+            waiting = [k for k in self._datasets if self._waiting(k)]
+            waiting.sort(key=lambda k: self._datasets[k].created_at)
+            return [PendingValidation(*k) for k in waiting[:limit]]
+
+    def complete_validation(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        with self._lock:
+            key = (tenant_id, project_id, report.dataset_id, report.version)
+            if not self._waiting(key):
+                return False
+            self._check_reports[key].append(report)
+            return True
 
     def list_decisions(self, tenant_id: str, project_id: str) -> list[GateDecision]:
         with self._lock:

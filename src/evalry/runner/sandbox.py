@@ -12,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, NamedTuple
 
-from evalry.images import PYTHON_IMAGE
 from evalry.log import get_logger
+from evalry.runner.images import PYTHON_IMAGE
 
 _MAX_OUTPUT = 10_000
 SEED = 0  # fixed PYTHONHASHSEED so set/dict ordering cannot flip a score; recorded on every sample
@@ -45,7 +45,7 @@ ns = dict(vars(solution))
 exec(compile(sys.stdin.read(), 'tests', 'exec'), ns)
 """
 
-__all__ = ["PYTHON_IMAGE"]  # re-exported from evalry.images: callers and tests import it from here
+__all__ = ["PYTHON_IMAGE"]  # re-exported from evalry.runner.images: callers and tests import it from here
 
 log = get_logger("runner")
 

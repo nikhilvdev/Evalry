@@ -14,15 +14,15 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.audit.chain import GENESIS, AuditEvent
-from evalry.dataset_checks import CheckReport
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
-from evalry.disputes import Dispute, Resolution
+from evalry.datasets.checks import CheckReport
+from evalry.evalops.disputes import Dispute, Resolution
+from evalry.evalops.labeling import Label, LabelBatch
+from evalry.evalops.monitoring import Closure, Incident, Signal
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.labeling import Label, LabelBatch
-from evalry.monitoring import Closure, Incident, Signal
-from evalry.schemas import RunRecord, Task
-from evalry.storage.backend import suite_hash
+from evalry.schemas import RunRecord, SuiteSource, Task
+from evalry.storage.backend import PendingValidation, suite_hash
 
 
 class UnsafeConnection(Exception):
@@ -356,12 +356,13 @@ class PostgresBackend:
         with self._tx(tenant_id) as c:
             added = c.execute(
                 "INSERT INTO dataset_versions (tenant_id, project_id, dataset_id, version, content_hash, sensitivity, "
-                "items, held_out_count, created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "items, held_out_count, held_out_gradable, held_out_tags, created_by, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT DO NOTHING",
                 (
                     tenant_id, project_id, record.dataset_id, record.version, record.content_hash, record.sensitivity,
                     Jsonb([i.model_dump(mode="json") for i in record.items]), record.held_out_count,
-                    record.created_by, record.created_at,
+                    Jsonb(record.held_out_gradable), Jsonb(record.held_out_tags), record.created_by, record.created_at,
                 ),
             ).rowcount  # fmt: skip
             if added != 1:
@@ -402,7 +403,8 @@ class PostgresBackend:
     ) -> DatasetRecord | None:
         with self._tx(tenant_id) as c:
             row = c.execute(
-                "SELECT content_hash, sensitivity, items, held_out_count, created_by, created_at FROM dataset_versions "
+                "SELECT content_hash, sensitivity, items, held_out_count, created_by, created_at, held_out_gradable, held_out_tags "
+                "FROM dataset_versions "
                 "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
                 (tenant_id, project_id, dataset_id, version),
             ).fetchone()
@@ -411,7 +413,7 @@ class PostgresBackend:
         return DatasetRecord(
             dataset_id=dataset_id, version=version, content_hash=row[0], sensitivity=row[1],
             items=[DatasetItem.model_validate(i) for i in row[2]], held_out_count=row[3],
-            created_by=row[4], created_at=row[5],
+            held_out_gradable=row[6], held_out_tags=row[7], created_by=row[4], created_at=row[5],
         )  # fmt: skip
 
     def get_held_out_items(
@@ -500,16 +502,58 @@ class PostgresBackend:
             ).fetchall()
         return [CheckReport.model_validate(r[0]) for r in rows]
 
+    # The latest report of a version (aliased ``l``) still owes the reference-validation result.
+    _WAITING = (
+        "EXISTS (SELECT 1 FROM jsonb_array_elements(l.report -> 'results') e "
+        "WHERE e ->> 'check' = 'reference_validation' AND e ->> 'status' = 'not_run')"
+    )
+    _LATEST = (
+        "(SELECT report FROM dataset_check_reports r WHERE r.tenant_id = %s AND r.project_id = %s "
+        "AND r.dataset_id = %s AND r.version = %s ORDER BY r.seq DESC LIMIT 1) l"
+    )
+
+    def list_pending_validations(self, limit: int) -> list[PendingValidation]:
+        # No tenant is bound on purpose: the worker policies (migration 0014) decide which tenants this role may see.
+        with self._pool.connection() as conn, conn.transaction():
+            rows = conn.execute(
+                "SELECT v.tenant_id, v.project_id, v.dataset_id, v.version FROM dataset_versions v "
+                "JOIN LATERAL (SELECT report FROM dataset_check_reports r WHERE r.tenant_id = v.tenant_id "
+                "AND r.project_id = v.project_id AND r.dataset_id = v.dataset_id AND r.version = v.version "
+                f"ORDER BY r.seq DESC LIMIT 1) l ON true WHERE {self._WAITING} ORDER BY v.created_at LIMIT %s",
+                (limit,),
+            ).fetchall()
+        return [PendingValidation(*r) for r in rows]
+
+    def complete_validation(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        key = (tenant_id, project_id, report.dataset_id, report.version)
+        with self._tx(tenant_id) as c:
+            # The lock serializes two workers on one version; the guard then sees the first one's committed report.
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("/".join(key),))
+            return (
+                c.execute(
+                    "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                    f"SELECT %s, %s, %s, %s, %s WHERE EXISTS (SELECT 1 FROM {self._LATEST} WHERE {self._WAITING})",
+                    (*key, Jsonb(report.model_dump(mode="json")), *key),
+                ).rowcount
+                == 1
+            )
+
     # -- suites (immutable versions) --------------------------------------------------------------------------------
 
     def put_suite(
-        self, tenant_id: str, project_id: str, version: str, tasks: list[Task], created_by: str
+        self,
+        tenant_id: str,
+        project_id: str,
+        version: str,
+        tasks: list[Task],
+        created_by: str,
+        source: SuiteSource | None = None,
     ) -> str | None:
         digest = suite_hash(tasks)
         with self._tx(tenant_id) as c:
             added = c.execute(
-                "INSERT INTO suites (tenant_id, project_id, suite_version, content_hash, tasks, created_by) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "INSERT INTO suites (tenant_id, project_id, suite_version, content_hash, tasks, created_by, source) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 (
                     tenant_id,
                     project_id,
@@ -517,9 +561,18 @@ class PostgresBackend:
                     digest,
                     Jsonb([t.model_dump(mode="json") for t in tasks]),
                     created_by,
+                    Jsonb(source.model_dump()) if source else None,
                 ),
             ).rowcount
         return digest if added == 1 else None
+
+    def get_suite_source(self, tenant_id: str, project_id: str, version: str) -> SuiteSource | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT source FROM suites WHERE tenant_id = %s AND project_id = %s AND suite_version = %s",
+                (tenant_id, project_id, version),
+            ).fetchone()
+        return SuiteSource.model_validate(row[0]) if row and row[0] else None
 
     def get_suite(self, tenant_id: str, project_id: str, version: str) -> list[Task] | None:
         with self._tx(tenant_id) as c:

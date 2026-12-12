@@ -2,9 +2,9 @@
 
 import json
 
-from evalry.repo_tasks import Edits, Files, RepoError, build_workspace
 from evalry.runner.repo import run_repo
 from evalry.schemas import GraderScore, Task
+from evalry.tasks.repo import Edits, Files, RepoError, build_workspace
 
 REPO_TESTS_VERSION = "1"
 

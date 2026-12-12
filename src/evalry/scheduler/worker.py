@@ -17,10 +17,10 @@ from evalry.graders.cache import GradeCache
 from evalry.graders.python_tests import DEFAULT_ISOLATION, Isolation
 from evalry.judge.base import Judge
 from evalry.log import get_logger
-from evalry.repo_tasks import Files
 from evalry.scheduler.engine import run_sample
 from evalry.scheduler.jobs import Job, JobStore, Priority, Stage, State, job_key
-from evalry.schemas import RunRecord, SampleResult, Task
+from evalry.schemas import DatasetRef, RunRecord, SampleResult, Task
+from evalry.tasks.repo import Files
 
 log = get_logger("worker")
 
@@ -47,8 +47,16 @@ def submit_run(
     actor: str = "unknown",
     tenant_id: str = "local",
     run_id: str = "",
+    dataset: DatasetRef | None = None,
+    held_out_ids: list[str] | None = None,
 ) -> list[Job]:
-    """Enqueue task x sample jobs. Safe to call again for the same run: existing keys are returned, not duplicated."""
+    """Enqueue task x sample jobs. Safe to call again for the same run: existing keys are returned, not duplicated.
+
+    ``held_out_ids`` are held-out dataset items, which this side cannot read: it queues a job for each by id, and the worker
+    that claims it reads the item itself. They need the ``dataset`` they belong to, whose hash is part of every job key."""
+    held = held_out_ids or []
+    if held and dataset is None:
+        raise ValueError("Held-out jobs need the dataset they belong to.")
     if audit:
         audit.append(
             actor,
@@ -57,24 +65,33 @@ def submit_run(
             source="worker",
             tenant_id=tenant_id if tenant_id != "local" else None,
             project_id=project_id,
-            details={"tasks": str(len(tasks)), "samples": str(samples), "priority": priority.name},
+            details={
+                "tasks": str(len(tasks) + len(held)),
+                "held_out": str(len(held)),
+                "samples": str(samples),
+                "priority": priority.name,
+            },
         )
+    # (task id, what the key hashes for it, is it held out). A held-out id cannot collide with a task hash: it has a colon.
+    entries = [(t.id, task_hash(t), False) for t in tasks] + [(h, f"held_out:{h}", True) for h in held]
     return [
         queue.submit(
             Job(
                 key=job_key(
-                    project_id, suite_version, task_hash(t), i, Stage.GRADE, generator_hash, tenant_id
+                    project_id, suite_version, key_input, i, Stage.GRADE, generator_hash, tenant_id, dataset
                 ),
                 tenant_id=tenant_id,
                 project_id=project_id,
-                task_id=t.id,
+                task_id=task_id,
                 run_id=run_id,
                 suite_version=suite_version,
+                dataset=dataset,
+                held_out=is_held_out,
                 sample=i,
                 priority=priority,
             )
         )
-        for t in tasks
+        for task_id, key_input, is_held_out in entries
         for i in range(samples)
     ]
 
@@ -107,6 +124,21 @@ def sandbox_executor(
         )
 
     return execute
+
+
+WITHHELD = "withheld: held-out item"
+
+
+def withhold_evidence(result: SampleResult) -> SampleResult:
+    """A held-out result keeps its scores but not the graders' evidence: a failing test's output quotes the hidden test, and a
+    run record is readable by everyone on the project. The generated code stays; it is the candidate's, not the item's."""
+    return result.model_copy(
+        update={
+            "scores": [
+                s.model_copy(update={"evidence": WITHHELD if s.evidence else ""}) for s in result.scores
+            ]
+        }
+    )
 
 
 def _audit(audit: AuditLog | None, job: Job, action: str, details: dict[str, str]) -> None:
@@ -162,7 +194,7 @@ def _loop(
             with bind_context(
                 **{k: v for k, v in (("run_id", job.run_id), ("suite_version", job.suite_version)) if v}
             ):
-                result = execute(job, task)
+                result = withhold_evidence(execute(job, task)) if job.held_out else execute(job, task)
         except Exception as e:  # noqa: BLE001 (any job error must be recorded, not crash the worker)
             log.error(
                 "job failed",
@@ -171,7 +203,8 @@ def _loop(
                 attempt=job.attempts,
                 error=type(e).__name__,
             )
-            queue.fail(job.key, f"{type(e).__name__}: {e}")
+            # A held-out failure may quote the hidden tests, and run status shows this to the project: say only what kind it was.
+            queue.fail(job.key, type(e).__name__ if job.held_out else f"{type(e).__name__}: {e}")
             _audit(audit, job, "job.failed", {"attempt": str(job.attempts), "error": type(e).__name__})
         else:
             queue.complete(job.key, result)
@@ -217,7 +250,13 @@ def work(
 
 
 def collect(
-    queue: JobStore, jobs: list[Job], *, run_id: str, suite_version: str, started_at: datetime
+    queue: JobStore,
+    jobs: list[Job],
+    *,
+    run_id: str,
+    suite_version: str,
+    started_at: datetime,
+    dataset: DatasetRef | None = None,
 ) -> RunRecord:
     """Assemble the run record from finished jobs. Failed or unfinished jobs are an error, never silently dropped."""
     pending = [j for j in jobs if j.state is not State.DONE]
@@ -229,4 +268,8 @@ def collect(
             f"{len(pending)} of {len(jobs)} jobs are not done ({detail}). Resume the run or inspect the errors."
         )
     results = [j.result for j in jobs if j.result is not None]
-    return RunRecord(run_id=run_id, suite_version=suite_version, started_at=started_at, results=results)
+    held_out = sorted({j.task_id for j in jobs if j.held_out})
+    return RunRecord(
+        run_id=run_id, suite_version=suite_version, started_at=started_at, results=results, dataset=dataset,
+        held_out=held_out,
+    )  # fmt: skip

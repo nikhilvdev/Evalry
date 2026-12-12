@@ -7,7 +7,11 @@ import tarfile
 from evalry.agent.loop import AgentModel, run_agent
 from evalry.generation.base import Generator, generate_logged
 from evalry.graders.repo_tests import repo_tests
-from evalry.repo_tasks import (
+from evalry.runner.repo import AgentContainer
+from evalry.runner.sandbox import SEED
+from evalry.schemas import AgentMetrics, SampleResult, Task
+from evalry.scoring.stats import composite
+from evalry.tasks.repo import (
     MAX_FILES,
     MAX_UNPACKED_BYTES,
     Files,
@@ -17,11 +21,7 @@ from evalry.repo_tasks import (
     repo_prompt,
     workspace_edits,
 )
-from evalry.runner.repo import AgentContainer
-from evalry.runner.sandbox import SEED
-from evalry.safepath import safe_relpath
-from evalry.schemas import AgentMetrics, SampleResult, Task
-from evalry.scoring.stats import composite
+from evalry.tasks.safepath import safe_relpath
 
 
 def _result(
@@ -86,8 +86,8 @@ def run_agent_sample(
     task: Task, agent: AgentModel, sample: int, files: Files, *, timeout_s: float = 300
 ) -> SampleResult:
     """Tier 4: the agent works in a sandbox; its diff is then graded in a fresh container with the hidden tests."""
-    from evalry.repo_tasks import build_workspace
     from evalry.schemas import GraderScore
+    from evalry.tasks.repo import build_workspace
 
     assert task.repo and task.agent
     with AgentContainer(

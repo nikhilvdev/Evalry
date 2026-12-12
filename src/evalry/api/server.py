@@ -16,9 +16,9 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
-from evalry.access.store import Store
+from evalry.access import Store
 from evalry.api.app import create_app
-from evalry.api.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
+from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment
 from evalry.scheduler.jobs import JobQueue, JobStore

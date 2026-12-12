@@ -11,12 +11,12 @@ import json
 import os
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evalry.audit.chain import AuditLog
-from evalry.schemas import RunRecord
+from evalry.schemas import DatasetRef, OmitsWhenEmpty, RunRecord
 
 Environment = Literal["dev", "staging", "production"]
 
@@ -25,7 +25,7 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class HardGateRule(_Frozen):
+class HardGateRule(_Frozen, OmitsWhenEmpty):
     """What a run must satisfy. Names an approved suite version, never "latest"."""
 
     name: str = Field(min_length=1)
@@ -41,6 +41,50 @@ class HardGateRule(_Frozen):
     )
     min_pass_rate: float = Field(default=1.0, ge=0, le=1)
     required_tasks: list[str] = []
+    dataset: DatasetRef | None = Field(
+        default=None,
+        description="Pins an approved dataset version and its hash. The run must have declared exactly this dataset, and the "
+        "registry must still hold it approved with this hash; otherwise the gate blocks or refuses.",
+    )
+    require_held_out: bool = Field(
+        default=False,
+        description="The run must have graded every gradable held-out task of the pinned dataset version (needs `dataset`). "
+        "Their results count in the pass rate like any other.",
+    )
+    min_held_out_samples: int | None = Field(
+        default=None,
+        ge=1,
+        description="Each required held-out task needs at least this many distinct samples in the run (needs "
+        "`require_held_out`). Unset means one result is enough.",
+    )
+    held_out_samples_by_task: dict[str, Annotated[int, Field(ge=1)]] = Field(
+        default={},
+        description="Per-task minimums that replace `min_held_out_samples` for the held-out task ids named here (needs "
+        "`require_held_out`). Every id must be a held-out task of the pinned version; the gate refuses a rule naming another.",
+    )
+    held_out_tags: list[str] = Field(
+        default=[],
+        description="Require only the held-out tasks carrying at least one of these tags (needs `require_held_out`); empty "
+        "requires them all. Other held-out tasks may still be in the run and count in the pass rate. A tag no task carries "
+        "is refused, not treated as requiring nothing.",
+    )
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = (
+        "dataset", "require_held_out", "min_held_out_samples", "held_out_samples_by_task", "held_out_tags",
+    )  # fmt: skip
+
+    @model_validator(mode="after")
+    def _held_out_needs_a_dataset(self) -> "HardGateRule":
+        if self.require_held_out and self.dataset is None:
+            raise ValueError(
+                "require_held_out needs `dataset`: say which approved dataset version's held-out tasks to require."
+            )
+        narrows = self.min_held_out_samples is not None or self.held_out_samples_by_task or self.held_out_tags
+        if narrows and not self.require_held_out:
+            raise ValueError(
+                "min_held_out_samples, held_out_samples_by_task and held_out_tags need require_held_out: they say which "
+                "held-out tasks are required and how often each is graded."
+            )
+        return self
 
 
 class GateException(_Frozen):
@@ -52,7 +96,7 @@ class GateException(_Frozen):
     expires_at: datetime
 
 
-class GateDecision(_Frozen):
+class GateDecision(_Frozen, OmitsWhenEmpty):
     decision_id: str
     gate: str
     rule_hash: str
@@ -66,7 +110,13 @@ class GateDecision(_Frozen):
     samples: int
     actor: str
     decided_at: datetime
+    dataset: DatasetRef | None = None
+    held_out_graded: int | None = Field(
+        default=None,
+        description="How many held-out tasks the run was required to cover, and did. Set only by a rule that requires it.",
+    )
     signature: str = ""
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset", "held_out_graded")
 
 
 def _canonical(decision: GateDecision) -> bytes:
@@ -98,16 +148,38 @@ def decide(
     exceptions: list[GateException] | None = None,
     now: datetime | None = None,
     calibrated_judges: frozenset[str] = frozenset(),
+    approved_dataset_hash: str | None = None,
+    expected_held_out: list[str] | None = None,
 ) -> GateDecision:
     """Evaluate the run against the rule, sign the decision, and record it in the audit log.
 
     A rule on the judge needs that judge version in ``calibrated_judges`` (a current, passing calibration record; plan §6):
-    an uncalibrated judge can never gate, whoever calls this.
+    an uncalibrated judge can never gate, whoever calls this. A rule that pins a dataset needs ``approved_dataset_hash``, the
+    hash the registry holds for that version while it is approved, and it must equal the pin: the caller looks it up, this
+    function cannot, so a missing or different value is refused rather than assumed. A rule that requires held-out coverage
+    likewise needs ``expected_held_out``, the held-out task ids the registry lists for that version, and blocks a run that did
+    not grade every one of them.
     """
     if rule.grader == "judge" and rule.grader_version not in calibrated_judges:
         raise ValueError(
             f"Judge version {rule.grader_version!r} has no current passing calibration, so it cannot gate. "
             "Calibrate it (evalry judge-calibrate) and record the result, or gate on a deterministic grader."
+        )
+    if rule.dataset and approved_dataset_hash != rule.dataset.content_hash:
+        raise ValueError(
+            f"Dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r} is not approved with the hash this rule "
+            "pins (it is not approved, was never looked up, or changed). Approve it and pin its current content hash."
+        )
+    if rule.require_held_out and not expected_held_out:
+        raise ValueError(
+            "This rule requires held-out coverage, but the dataset version lists no gradable held-out task to require. "
+            "Use a version that has them, or drop require_held_out."
+        )
+    unknown = sorted(set(rule.held_out_samples_by_task) - set(expected_held_out or []))
+    if unknown:
+        raise ValueError(
+            f"held_out_samples_by_task names {unknown}, which are not among the held-out tasks this rule requires. "
+            "Fix the task ids: a minimum on a task that is not required would silently do nothing."
         )
     if exceptions and os.environ.get("EVALRY_ALLOW_GATE_EXCEPTIONS") != "1":
         raise ValueError(
@@ -121,6 +193,29 @@ def decide(
     waived: list[GateException] = []
     pass_rate: float | None = None
 
+    if rule.dataset and record.dataset != rule.dataset:
+        got = f"{record.dataset.dataset_id}@{record.dataset.version}" if record.dataset else "no dataset"
+        reasons.append(
+            f"run declared {got}, the gate requires approved dataset "
+            f"{rule.dataset.dataset_id}@{rule.dataset.version} with the pinned hash"
+        )
+    if rule.require_held_out and expected_held_out:
+        graded = set(record.held_out) & {r.task_id for r in record.results}
+        missing = sorted(set(expected_held_out) - graded)
+        if missing:
+            reasons.append(f"held-out tasks required by the gate were not graded in this run: {missing}")
+        # Distinct sample numbers, so one result repeated in a record cannot stand in for several samples.
+        seen = {(r.task_id, r.sample) for r in record.results}
+        thin = {}
+        for t in sorted(graded):
+            needed = rule.held_out_samples_by_task.get(t, rule.min_held_out_samples or 1)
+            graded_n = sum(1 for x, _ in seen if x == t)
+            if t in expected_held_out and graded_n < needed:
+                thin[t] = f"{graded_n}/{needed}"
+        if thin:
+            reasons.append(
+                f"held-out tasks graded fewer times than the gate requires (graded/required): {thin}"
+            )
     if record.suite_version != rule.suite_version:
         reasons.append(
             f"run is for suite {record.suite_version!r}, the gate requires approved suite {rule.suite_version!r}"
@@ -174,6 +269,8 @@ def decide(
         samples=len(record.results),
         actor=actor,
         decided_at=now,
+        dataset=rule.dataset,
+        held_out_graded=len(expected_held_out or []) if rule.require_held_out else None,
     )
     if key:
         decision = sign(decision, key)

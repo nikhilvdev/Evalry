@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from evalry.images import PINNED, PYTHON_IMAGE, allowed_entries
+from evalry.runner.images import PINNED, PYTHON_IMAGE, allowed_entries
 from evalry.runner.sandbox import SECCOMP_PROFILE, _docker_cmd, max_containers, run_bounded
 
 Status = Literal["pass", "fail", "warn", "info"]

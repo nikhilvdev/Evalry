@@ -1,7 +1,7 @@
 """Sandbox for repository tasks (plan §7, §9). Same posture as the tier 1 runner, sized for a whole repo's test suite.
 
 No network, non-root, read-only root, capped memory, processes and CPU, tmpfs workspace, no shared volume, scrubbed environment.
-The container is handed one validated tar stream (see ``evalry.repo_tasks``); only ``sh`` and ``tar`` run before the test command.
+The container is handed one validated tar stream (see ``evalry.tasks.repo``); only ``sh`` and ``tar`` run before the test command.
 shortcut: edited code and the hidden tests share the container, so a hostile edit can read the hidden tests while they run.
 Results are therefore tagged ``inprocess`` isolation and cannot hard-gate; closing it means the two-container design of tier 1.
 """
@@ -11,9 +11,8 @@ import threading
 import uuid
 from typing import Self
 
-from evalry.images import check_image
 from evalry.log import get_logger
-from evalry.repo_tasks import RepoError
+from evalry.runner.images import check_image
 from evalry.runner.sandbox import (
     SEED,
     SandboxResult,
@@ -24,6 +23,7 @@ from evalry.runner.sandbox import (
     release_slots,
     run_bounded,
 )
+from evalry.tasks.repo import RepoError
 
 log = get_logger("runner")
 

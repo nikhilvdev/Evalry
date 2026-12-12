@@ -23,7 +23,7 @@ isolation, audit trails, access control and cost governance.
 | `evalry.scheduler.worker` | `submit_run`, `work`, `collect`: the loop that runs queued jobs through the engine |
 | `evalry.audit.chain` | Append-only, hash-chained audit log (`AuditLog.verify` detects edits, removals and, with a stored head, truncation) |
 | `evalry.gates.hard` | Hard gate: pass/block on deterministic graders for an approved suite version, exceptions with a named approver and expiry, signed decisions recorded in the audit log |
-| `evalry.access.store` | Roles (viewer/author/approver/admin), tenant and project scoping in one data-access layer; cross-tenant access is structurally impossible and every denial, grant and write is audited |
+| `evalry.access` (`store`, `scoped/`, `model`, `errors`) | Roles (viewer/author/approver/admin), tenant and project scoping in one data-access layer; cross-tenant access is structurally impossible and every denial, grant and write is audited |
 | `evalry.access.service` | Request-level operations behind roles: `submit_suite` (author) and `gate_run` (approver; every exception's named approver must hold the approver role). The local CLI does not go through it |
 | `evalry.api` | FastAPI app under `/v1`: OIDC bearer-token verification (RS256/ES256 only), project and member management, run import and read, gate and decision endpoints. State is injected; environment and the gate key are server config |
 | `evalry.storage` (`backend`, `pgstore`, `db`, `objects`) | Storage behind the access layer: in-memory or PostgreSQL (tenant in every key, row-level security, immutable runs and decisions via triggers), plus plain-SQL migrations with checksums |
@@ -131,6 +131,10 @@ uv run pytest            # sandbox and Postgres tests need Docker and skip witho
 - Log only through `evalry.log.get_logger(component)`; never `print` or bare `logging` in library code.
 - A score change fails `tests/golden`. Update `tests/golden/expected.json` only when the change is intended.
 - Tests never call a real model: use `FakeGenerator`.
+
+## License
+
+Evalry is licensed under the [Apache License 2.0](LICENSE).
 
 ## Known limits
 

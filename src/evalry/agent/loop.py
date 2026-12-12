@@ -16,10 +16,10 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from evalry.log import get_logger
-from evalry.repo_tasks import MAX_EDIT_FILE_BYTES
 from evalry.runner.sandbox import SandboxResult
-from evalry.safepath import safe_relpath
 from evalry.schemas import AgentMetrics, AgentSpec, Task
+from evalry.tasks.repo import MAX_EDIT_FILE_BYTES
+from evalry.tasks.safepath import safe_relpath
 
 log = get_logger("agent")
 

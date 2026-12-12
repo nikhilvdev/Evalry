@@ -242,6 +242,36 @@ pg_dump "host=... user=postgres dbname=evalry" -Fc -f evalry-$(date +%F).dump
 
 Back up the object storage bucket too. Treat the pilot as recoverable by re-running, not as a system of record.
 
+### Held-out items in runs
+
+When a suite includes held-out tasks (see "Gating on an approved dataset" in the usage guide), the **job worker** reads them from
+the database at run time, so its `EVALRY_DB_WORKER_DSN` role must be able to read the dataset tables: `evalry_worker`, or a scoped
+worker mapped to the tenant, both of which already can. No new setting. A job fails, with only the error's name shown to the
+project, if the stored items no longer match the hash the run declared; treat that as an incident, not a retry. Versions created
+before migration 0017 list no held-out tasks, so a suite built from one grades none: create the version again to include them.
+
+### Dataset validation
+
+A dataset version whose items have tests cannot be approved until a worker has run its reference solutions and stubs in the sandbox:
+the reference must pass its tests and the stub must fail them. The API creates the version with the checks that need no sandbox
+and leaves this one as `not_run`; `evalry dataset-validate` finds those versions and files the result. Run it on a runner node next to
+the worker, under its own supervisor:
+
+```
+export EVALRY_DB_WORKER_DSN='host=... user=evalry_worker password=... dbname=evalry'
+uv run evalry dataset-validate --name worker@runner-1
+```
+
+- It uses the same `evalry_worker` role as the job worker (or a per-tenant login, see "One worker pool per tenant"), and refuses a
+  superuser connection. It reads the full version, held-out items included, because only worker roles can.
+- It proves the sandbox works with a known-good check before each batch. If Docker is down it records **nothing**, prints the reason
+  and retries after `--poll` seconds (with `--once` it exits 2). A version is never marked failed because Docker was down.
+- Each report it files carries `ran_by` (`--name`) and the time, and is append-only: the API's first report is kept and the worker's
+  replaces it as the latest, with every other check's result carried over unchanged.
+- `--limit` (versions per batch), `--timeout` (seconds each reference or stub may run), `--once` and `--poll` behave as for `worker`.
+- Validation uses `rpc` isolation, the same mode a gate accepts. A task whose tests need a class, a callback or a generator fails
+  closed there, so such a task is reported at authoring time, not discovered when a gate runs it.
+
 ## 10. Troubleshooting
 
 | You see | Cause and what to do |
@@ -257,4 +287,7 @@ Back up the object storage bucket too. Treat the pilot as recoverable by re-runn
 | Job failed with a generator error `401`, `403`, `429` or `502` | `401`: the worker's `EVALRY_GEN_TOKEN` does not match. `403`: the task's sensitivity is not allowed. `429` and `502`: the provider is limiting or failing; the job retries |
 | Gate blocks with "rpc" in the reason | The run was not graded with `rpc` isolation, so it cannot gate. Re-run with the default isolation |
 | `409` on a run request | The run is already recorded and immutable. Use a different generator name to run again |
+| A dataset cannot be approved: "reference_validation did not run" | No `evalry dataset-validate` is running, or it cannot reach Postgres or Docker. Start it; the version is picked up within `--poll` seconds |
+| `dataset-validate` prints "a known-good check failed in the sandbox" or "Docker could not run the container" | The sandbox is not working (Docker down, image missing, node out of resources). Nothing was recorded; fix the node, the waiting versions are retried |
+| A dataset fails reference validation with "the stored items do not match the hash" | The stored items changed after creation. Do not use the version; restore it from backup and treat it as an incident |
 | Tests that print or loop forever | They are cut to a short tail and killed at the timeout; the container is removed |

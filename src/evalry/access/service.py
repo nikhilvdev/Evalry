@@ -8,7 +8,7 @@ mode needs no platform); it does not go through here.
 from collections.abc import Callable
 from datetime import datetime
 
-from evalry.access.store import Action, PermissionDenied, Role, ScopedStore
+from evalry.access import Action, Conflict, PermissionDenied, Role, ScopedStore
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment, GateDecision, GateException, HardGateRule, decide
 from evalry.generation.base import Generator
@@ -70,9 +70,38 @@ def gate_run(
             "cannot gate. Record a passing calibration (POST /v1/projects/{project}/judge-calibrations) or gate on a "
             "deterministic grader."
         )
+    approved_hash = None
+    if rule.dataset:
+        approved_hash = scope.require_approved_dataset(
+            project_id, rule.dataset.dataset_id, rule.dataset.version
+        )
+        if approved_hash != rule.dataset.content_hash:
+            raise Conflict(
+                f"Dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r} is approved with a different content "
+                "hash than the rule pins. Check the pinned hash (GET .../datasets/{dataset}/versions/{version})."
+            )
+    expected_held_out = None
+    if rule.require_held_out and rule.dataset:
+        expected_held_out = scope.held_out_task_ids(
+            project_id, rule.dataset.dataset_id, rule.dataset.version, rule.held_out_tags
+        )
+        if not expected_held_out:
+            tagged = f" tagged {rule.held_out_tags}" if rule.held_out_tags else ""
+            raise Conflict(
+                f"Dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r} lists no gradable held-out task"
+                f"{tagged}, so there is nothing to require. Use a version that has them, fix the tags, or drop "
+                "require_held_out."
+            )
+        unknown = sorted(set(rule.held_out_samples_by_task) - set(expected_held_out))
+        if unknown:
+            raise Conflict(
+                f"held_out_samples_by_task names {unknown}, which are not among the held-out tasks "
+                f"this rule requires in dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r}. Fix the task ids."
+            )
     decision = decide(
         record, rule, actor=scope.subject, environment=environment, project_id=project_id, tenant_id=scope.tenant_id,
         key=key, audit=audit, exceptions=exceptions, now=now, calibrated_judges=calibrated,
+        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out,
     )  # fmt: skip
     scope.put_decision(project_id, decision)
     return decision

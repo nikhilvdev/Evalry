@@ -1,0 +1,20 @@
+"""One module per area of the command line. Each defines ``register(sub)``, which adds its subcommands and sets each one's
+``handler``; ``COMMANDS`` is the order they appear in ``evalry --help``."""
+
+from collections.abc import Callable
+
+from evalry.cli.commands import admin, compare, datasets, gate, grade, judge, node, reports, snapshot, worker
+from evalry.cli.common import Subparsers
+
+COMMANDS: list[Callable[[Subparsers], None]] = [
+    grade.register,  # run, suite
+    compare.register,  # compare
+    gate.register,  # gate
+    worker.register,  # worker
+    datasets.register,  # dataset-validate
+    node.register,  # node-check, reap
+    snapshot.register,  # snapshot
+    judge.register,  # judge-calibrate
+    reports.register,  # health, monitor
+    admin.register,  # migrate, bootstrap-tenant
+]

@@ -14,7 +14,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from evalry.schemas import SampleResult
+from evalry.schemas import DatasetRef, SampleResult
 
 
 class Priority(IntEnum):
@@ -45,9 +45,22 @@ def job_key(
     stage: Stage,
     generator_hash: str,
     tenant_id: str = "local",
+    dataset: DatasetRef | None = None,
 ) -> str:
-    """Same inputs, same key. Anything that can change the result belongs here, including the tenant."""
-    parts = [tenant_id, project_id, suite_version, task_hash, sample, stage.value, generator_hash]
+    """Same inputs, same key. Anything that can change the result belongs here, including the tenant. A declared dataset is
+    part of the key too, or two runs of one suite on different datasets would share jobs and one would get none. A run with no
+    dataset hashes exactly as before."""
+    parts: list[object] = [
+        tenant_id,
+        project_id,
+        suite_version,
+        task_hash,
+        sample,
+        stage.value,
+        generator_hash,
+    ]
+    if dataset:
+        parts.append([dataset.dataset_id, dataset.version, dataset.content_hash])
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
@@ -60,6 +73,10 @@ class Job(BaseModel):
     task_id: str
     run_id: str = ""  # which run assembles this job's result; empty for local runs
     suite_version: str = ""  # where a worker finds the task, since the job row holds only its id
+    held_out: bool = False  # a held-out dataset item: only a worker reads it, and its results are redacted
+    dataset: DatasetRef | None = (
+        None  # the approved dataset the run declared; every job of a run carries the same one
+    )
     sample: int = Field(ge=0)
     stage: Stage = Stage.GRADE
     priority: Priority = Priority.NIGHTLY

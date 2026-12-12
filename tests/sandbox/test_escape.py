@@ -88,11 +88,11 @@ from typing import Any, Literal
 
 from evalry.agent.loop import AgentTurn
 from evalry.generation.base import FakeGenerator
-from evalry.repo_tasks import build_workspace
 from evalry.runner.repo import AgentContainer, run_repo
 from evalry.runner.sandbox import PYTHON_IMAGE
 from evalry.scheduler.engine import run_sample
 from evalry.schemas import RepoSpec, Task
+from evalry.tasks.repo import build_workspace
 
 BUGGY = {"app.py": b"def add(a, b):\n    return a - b\n", "README.md": b"demo"}
 HIDDEN = {
@@ -152,7 +152,7 @@ def test_repo_runner_contains_a_fork_bomb_and_a_hang_and_leaves_nothing_behind()
 
 
 def test_hostile_edits_cannot_name_a_path_outside_the_repo() -> None:
-    from evalry.repo_tasks import RepoError
+    from evalry.tasks.repo import RepoError
 
     for path in ("../../etc/cron.d/x", "/etc/passwd", ".git/hooks/pre-commit"):
         with pytest.raises(RepoError):

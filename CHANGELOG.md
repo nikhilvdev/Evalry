@@ -2,10 +2,78 @@
 ## Unreleased
 
 ### Changed
+- Reference validation now has a worker path. `evalry dataset-validate` (migration 0014, `evalry.datasets.validation`) finds dataset
+  versions whose latest report says `reference_validation` did not run, reads the full version with a worker role (held-out items
+  included, and checked against the hash recorded at creation), runs each reference and stub in the sandbox with `rpc` isolation, and
+  appends a new report that carries every other check's result over unchanged and records `ran_by` and `ran_at`. A sandbox that
+  cannot run (a known-good check fails, Docker exits 125 to 127) raises `SandboxUnavailable` and records nothing, so a Docker outage
+  never leaves an immutable version failed for good. Two workers cannot both file a verdict (an advisory lock and a guarded insert),
+  and worker roles can read and append reports but not change them; scoped workers are bound to their mapped tenants. `CheckReport`
+  gained `ran_by` (default `api`), and a blocked approval now audits the names of the blocking checks instead of their full text,
+  which the audit log would have refused when long.
+- `tests/unit/` (45 files in one folder) now mirrors the source: `tests/unit/<package>/` for each `evalry/<package>/`, plus
+  `architecture/` for the layout guards. What tests used to import from each other (`Env`, `keypair`, `run_json`, the dataset item
+  builders, the path to `tests/golden`) is in `tests/helpers/`, and the `keypair` and `env` fixtures are in `tests/conftest.py`, so
+  no test imports another. All tests still run (613 now, four of them guarding this layout).
+- `evalry/access/store.py` (791 lines, one `ScopedStore` class with about 60 methods across nine domains) is now a package: `errors`,
+  `model` (roles, actions, principals), `store` (`Store`, which owns the state), and `scoped/` where `ScopedStore` is assembled
+  from one mixin per domain (projects, runs, suites, datasets, judges, labeling, disputes, monitoring) on a small `ScopedBase` that
+  holds the role check every operation goes through. The public names are now imported from `evalry.access` instead of
+  `evalry.access.store`; behaviour, method names and audit events are unchanged.
+- `evalry/cli.py` (643 lines, every subcommand built in one function) is now the `evalry/cli/` package: one module per area under
+  `cli/commands/` (grade, compare, gate, worker, node, snapshot, judge, reports, admin), each registering its own subcommands,
+  with `parser.py`, `common.py` and an `api_client.py` that replaces the duplicated HTTP and error handling of `health` and
+  `monitor`. The `evalry` command, `python -m evalry.cli` and `evalry.cli.main` are unchanged, and the `--help` text of every
+  subcommand is byte-identical; only the order of the subcommand list in `evalry --help` is now grouped by area.
+- Top-level modules moved into packages; `evalry/` now holds only `log.py` and `schemas.py` besides its packages.
+  `evalry.datasets` is now a package (the registry model is re-exported, so `from evalry import datasets` still works) with
+  `evalry.datasets.checks` (was `evalry.dataset_checks`); `evalry.labeling`, `.disputes`, `.health` and `.monitoring` are now
+  `evalry.evalops.*`; `evalry.repo_tasks` is `evalry.tasks.repo` and `evalry.safepath` is `evalry.tasks.safepath`;
+  `evalry.images` is `evalry.runner.images`. No behaviour changed.
 - Gate exceptions are refused unless `EVALRY_ALLOW_GATE_EXCEPTIONS=1` (policy: no bypass). With exceptions set and the switch
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Gates can require held-out tasks by tag (migration 0018). `HardGateRule.held_out_tags` (needs `require_held_out`) narrows the
+  required held-out tasks to those carrying at least one of the tags; `held_out_graded` records how many were required. The
+  dataset record now keeps each gradable held-out task's tags beside its id, so the API never reads an item. A tag that selects
+  no task is refused (409), and so is a per-task minimum for a task the tags leave out. Empty is left out of the JSON, so existing
+  rule hashes are unchanged. Not done: tags combine as "any of" only, and versions created before 0018 have no tags to select.
+- Per-task sample minimums for held-out tasks. `HardGateRule.held_out_samples_by_task` (task id to a minimum of at least 1; needs
+  `require_held_out`) replaces `min_held_out_samples` for the tasks it names, in either direction. An id that is not a held-out
+  task of the pinned version is refused (409; `decide` raises), so a typo cannot silently do nothing. The block reason now shows
+  graded/required per task, for example `{'h2': '2/3'}`. Empty is left out of the JSON, so existing rule hashes are unchanged.
+- Gates can require a minimum number of samples per held-out task. `HardGateRule.min_held_out_samples` (needs
+  `require_held_out`, at least 1) blocks a run where any required held-out task has fewer distinct sample numbers than that, and
+  names the counts; a result repeated in a record counts once. Unset keeps the earlier behaviour (one result is enough) and is
+  left out of the JSON, so existing rule hashes are unchanged. Not done: the minimum is one number for every task, not per task.
+- Gates can require held-out coverage. `HardGateRule.require_held_out` (needs `dataset`) blocks a run unless it graded every
+  gradable held-out task the registry lists for the pinned version, each with a result. Run records now list the held-out task
+  ids a worker graded (`RunRecord.held_out`, set from the jobs); decisions record `held_out_graded`. Uploaded runs may not carry
+  held-out coverage (409), and a version with nothing to require is refused. New fields are left out of the JSON while empty,
+  so existing records, rule hashes and signatures are unchanged. Not done: a gate cannot yet require a minimum number of samples
+  per held-out task, and `held_out` is trusted to be what the worker wrote, as the run record itself is.
+- Held-out items in runs (migration 0017, `evalry.datasets.heldout`). `PUT /suites/{version}/from-dataset` accepts the
+  `held_out` split: the suite then stores none of those items, only that the source includes them, and the dataset record lists
+  the ids of its held-out code tasks (ids only) so a run can queue one job each. The worker reads the item itself through its
+  backend, rebuilds the whole version, and refuses it unless it matches the hash recorded at creation and the hash the run
+  declared. Held-out results keep scores and generated code but their grader evidence is replaced by `withheld: held-out item`,
+  and a failed held-out job records only the error's type, because a failing test's output quotes the hidden test and run
+  records are readable by the project. The generator still gets the prompt. Not done: a gate cannot yet require held-out
+  coverage, and versions created before 0017 list no held-out tasks.
+- Suites can be built from approved datasets. `PUT /suites/{version}/from-dataset` (migration 0016, `evalry.datasets.suite`)
+  turns the gradable `code_task` items of an approved version's dev and validation splits into tasks and records the dataset id,
+  version and hash on the immutable suite; skipped items are reported with the reason. Held-out items are refused, since a suite
+  stores its tests where authors can read them. Run requests now take the dataset from the suite (it must still be approved with
+  the recorded hash) and refuse a declared dataset the suite was not built from, which closes the gap that any approved dataset
+  could be attached to any run. Not done: held-out items in a gated run, which needs the worker to read them at run time.
+- Gates can require an approved dataset. `HardGateRule.dataset` pins a dataset id, version and content hash; a run declares its
+  dataset in `POST /run-requests` (it must be approved then), recorded on the job (migration 0015) and the immutable run record.
+  `gate_run` looks the version up in the registry and refuses (409) unless it is approved with the pinned hash; `decide` blocks a
+  run that declared no dataset or another one, and refuses a pin it was not given the registry's hash for. The signed decision
+  records the dataset. The dataset is part of the job key (a run on a dataset is a separate run), and records without a dataset
+  serialise, hash and verify exactly as before. Uploaded runs may only claim an approved dataset with the matching hash.
+  Not done: the platform cannot prove an uploaded run used the dataset, and the API role cannot re-hash held-out items at gate time.
 - Dataset registry (phase 3, plan §5 A): `evalry.datasets` and migration 0011. Immutable dataset versions with an
   order-independent content hash, items with provenance (source, author, licence, date, synthetic flag, sensitivity), splits
   (dev, validation, held_out) and tags. Lifecycle draft, review, approved, deprecated as append-only events; only an approved
@@ -13,7 +81,37 @@
   Version diff and coverage (empty splits, thin tags). Held-out items live in a table the API role can write but never read
   (only the worker roles can), every human-facing read drops them, and `merge` re-checks the hash on the runner side. In-memory
   and PostgreSQL backends; `ScopedStore` methods enforce roles and audit every step. No HTTP routes yet.
-- Dataset quality checks (plan §5 B): `evalry.dataset_checks` and migration 0013. Every new version is checked while it is
+- The API package is modular: `api/app.py` (735 lines, every route in one closure) is now wiring only, with routes in
+  `api/routers/` (one thin controller per area), request and response models in `api/schemas/`, orchestration in
+  `api/services/` (runs, calibrations, gates, projects, datasets) and the shared plumbing in `api/core/` (authentication, the
+  caller's scope and the app context, path types, paging, responses, every error handler, request logging). The OpenAPI wording and
+  builder are the `api/contract/` package. The package root holds only `app.py`, `server.py` and the entry points. A pure
+  refactor: the generated OpenAPI document is identical except for the titles of seven inline response schemas (they no longer
+  embed FastAPI's default operation id), and the same tests pass. Operation ids now come from FastAPI's public
+  `generate_unique_id_function`, not from walking `app.routes`. Tests guard the layout (every router registered, no HTTP in
+  services, dependencies point one way).
+- Pagination and typed dataset content. Every list now takes `limit` (1 to 200) and `cursor` and returns
+  `{"items", "next_cursor"}` (runs, suites, datasets, versions, dataset items, history, calibrations, disputes, incidents);
+  id-sorted lists page by key and chronological ones by offset, a bad cursor is a 400, and a test fails if any list becomes
+  unbounded. A dataset version is now a summary (`item_count`, `held_out_count`, no items) with its items on
+  `.../versions/{v}/items?split=&tag=`. Item `content` is a discriminated union on `kind`: `code_task` (prompt, language, tests,
+  reference, stub), `text_label` (prompt, label with its type kept) and `custom` (free-form `data`); unknown fields are
+  rejected and the OpenAPI document describes each shape. The schema check shrank to what the models cannot say (blank prompt,
+  size, NUL), `CheckConfig.required_keys` is gone, and secret findings in custom data report `content.data.<field>`. Response
+  types `VersionList`, `RunIds` and `DatasetIds` are replaced by page types.
+- Licensed under the Apache License 2.0: `LICENSE` (the unmodified text from apache.org), `NOTICE`, `license` and `license-files`
+  in `pyproject.toml` (the built wheel carries `License-Expression: Apache-2.0`), and a License section in the README.
+- API contract pass. `evalry.api.contract` completes the OpenAPI document: every operation has a tag, a summary and a readable
+  operation id; bearer authentication and the 401/403/404/409/422 responses are declared; schema names are unique
+  (`VersionList`, `DatasetCoverage`, `CheckFinding` replace `SuiteVersions` and two name collisions). `schemas/openapi.json` is
+  the committed copy, and tests fail when the code and the file differ, when a route has no entry in `OPERATIONS`, or when two
+  schemas share a name. Every error is `{"error", "problems"?}`, including 422, unknown routes, wrong methods and unexpected
+  failures (500, no detail), and none echoes the submitted values. `PUT` of a suite or dataset version is idempotent (200 and the
+  same hash for identical content, 409 for different content; 201 and `Location` for a new one). Renamed route functions:
+  `grant_role`, `revoke_role`, `adjudicate_label`, `record_gate_decision`.
+- Dataset HTTP routes under `/v1/projects/{p}/datasets` (create a version, list, read, checks, history, coverage, diff, move
+  through the lifecycle). Held-out items are accepted but never returned; a validation error never echoes the input.
+- Dataset quality checks (plan §5 B): `evalry.datasets.checks` and migration 0013. Every new version is checked while it is
   created, on all items including held-out ones (the API cannot read those back): schema, exact and near duplicates (a
   held-out item overlapping a visible one is an error), secrets and PII (AWS, GitHub, Slack, sk-, JWT, private keys,
   SSN, Luhn-valid card numbers, email, phone), label consistency, reference validation (reference passes, stub fails;
@@ -102,21 +200,21 @@
   recomputes `passed` from the numbers, stores an immutable audited record (`GET` lists them), and the newest record per judge
   version decides. `gate_run` (and `decide`) refuse a rule on the judge unless its version has a passing record younger than 90 days,
   so a failing recalibration or a stale pass revokes gating. Replaces the earlier blanket refusal of judge rules.
-- Human labeling workflow (`0007_labeling.sql`, `evalry.labeling`): an approver creates a blind batch (`POST /v1/projects/{p}/label-batches`:
+- Human labeling workflow (`0007_labeling.sql`, `evalry.evalops.labeling`): an approver creates a blind batch (`POST /v1/projects/{p}/label-batches`:
   items are prompt and code only, the schema rejects generator or judge-score fields) under a written guideline; a deterministic
   share (`double_share`, default 0.2) needs two reviewers. Authors pull their next unscored item (`GET .../next`) and score it
   once (`PUT .../items/{i}/label`); labels are append-only and audited without the score. When two reviewers differ, an approver
   who is not one of them adjudicates (`PUT .../adjudication`); scores are never averaged. `GET .../label-batches/{b}` reports
   agreement between reviewers and flags a guideline that needs work (within-one agreement < 0.75), and `.../export` returns the
   golden labels in the exact shape `evalry judge-calibrate` reads, refusing (409) until every item is final.
-- Dispute workflow (`0008_disputes.sql`, `evalry.disputes`): an author contests a blocking decision
+- Dispute workflow (`0008_disputes.sql`, `evalry.evalops.disputes`): an author contests a blocking decision
   (`POST /v1/projects/{p}/decisions/{d}/dispute`, naming the tasks that ran and were failed); one dispute per decision, and the
   signed decision is never touched. An approver who did not open it resolves it (`.../dispute/resolution`): `rejected`; an
   `exception_approved` outcome that yields real `GateException`s (the resolver is the named approver, tasks must be the contested
   ones, expiry within 30 days); or `task_corrected` / `judge_corrected` / `dataset_corrected`, which must name what changed
   (a task correction must point at an existing suite). Applying an exception is a new gate decision for the same run
   (`dispute_decision_id` on the gate request), so it is signed and audited like any other. Everything is append-only.
-- Eval health (`evalry.health`, `GET /v1/projects/{p}/eval-health`, `evalry health`): measured from stored records, readable by
+- Eval health (`evalry.evalops.health`, `GET /v1/projects/{p}/eval-health`, `evalry health`): measured from stored records, readable by
   any viewer. Flakiness (the same code scoring differently across runs), suite saturation and never-solved tasks, coverage
   by language, tier and tag with thin areas and regression-gate readiness (100 tasks), judge calibration health (failing, stale,
   expired, agreement drift, uncalibrated judges in use), how many blocking decisions stood after dispute, and cost per run and
@@ -124,7 +222,7 @@
   `EVALRY_TOKEN`) prints a summary or writes a self-contained HTML dashboard (`--html`, no scripts or network, light and
   dark), and `--fail-on critical|warning` makes it usable in CI. Not measured yet: time to result, drift on a stability set,
   and production-versus-offline comparison.
-- Production monitoring loop (`0009_production.sql`, `evalry.monitoring`): production systems push masked outcome signals
+- Production monitoring loop (`0009_production.sql`, `evalry.evalops.monitoring`): production systems push masked outcome signals
   (`POST /v1/projects/{p}/production-signals`: accepted, edited, rejected, build failed or reverted, keyed by suite task id; the
   schema has no field for code or user content, ids make resending harmless) and `GET .../production-monitor?days=N` compares
   each task's offline score in the latest run with its production outcomes (20+ signals needed), reporting tasks that pass
@@ -158,7 +256,7 @@
   deadline; a tier 3 test container has an in-container watchdog that ends it after the job timeout plus 15 s even if the host
   died; an agent container ends by itself after its wall limit plus 300 s instead of `sleep 86400`.
 - More sandbox findings from the internal security review. Images: tier 3 and 4 images must be digest-pinned and on an allowlist
-  (`evalry.images`; built-in Python image plus `EVALRY_RUNNER_IMAGES` exact references or registry prefixes), checked when a
+  (`evalry.runner.images`; built-in Python image plus `EVALRY_RUNNER_IMAGES` exact references or registry prefixes), checked when a
   suite is created and again before any container starts. Limits: every container gets `nofile`, `core` and `fsize` ulimits; at
   most `EVALRY_MAX_CONTAINERS` (default 16) containers run per worker process, taken all-or-nothing so two-container jobs cannot
   deadlock; the tier 1 relay stops a side after 100,000 messages. Isolation switches, failing closed when misconfigured:
