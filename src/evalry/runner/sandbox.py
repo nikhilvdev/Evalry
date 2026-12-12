@@ -424,6 +424,9 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     timed_out = t.poll() is None and not violation
     # The run is over: never leave either container behind.
     still_running = [names[k] for k in ("s", "t") if procs[k].poll() is None]
+    for p in procs.values():
+        if p.poll() is None:
+            p.kill()  # first: a client blocked on a full pipe stops Docker finishing the removal (killing it does not stop the container)
     if still_running:
         _kill_and_wait(*still_running)
     for p in procs.values():
