@@ -477,8 +477,11 @@ def test_output_flood_is_bounded_and_contained() -> None:
 
 
 def test_memory_fill_is_killed_by_the_memory_limit() -> None:
+    # Chunks of 16 MiB up to 1 GiB: the cap is hit early, instead of one huge allocation that makes the kernel thrash.
     r = run_python_tests(
-        "x = bytearray(4 * 1024**3)\nfor i in range(0, len(x), 4096):\n    x[i] = 1", PASS, timeout_s=20
+        "blocks = []\nfor _ in range(64):\n    blocks.append(bytearray(b'x' * 16 * 1024**2))",
+        PASS,
+        timeout_s=20,
     )
     assert r.exit_code != 0  # OOM-killed at 256 MB; the host is untouched
     assert leftovers() == ""
