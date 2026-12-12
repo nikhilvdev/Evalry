@@ -19,6 +19,14 @@ from evalry.storage.db import migrate
 from evalry.storage.pgstore import PostgresBackend
 
 PG_IMAGE = "postgres:16-alpine"
+
+
+@pytest.fixture(autouse=True)
+def _allow_gate_exceptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Gate exceptions are off by default (policy: no bypass); the tests of the mechanism switch it on explicitly."""
+    monkeypatch.setenv("EVALRY_ALLOW_GATE_EXCEPTIONS", "1")
+
+
 ADMIN_PASSWORD, APP_PASSWORD, WORKER_PASSWORD = (
     "admin-test-pw",
     "app-test-pw",
@@ -73,6 +81,12 @@ def pg_server() -> Iterator[PgServer]:
                     c.execute(
                         f"CREATE ROLE evalry_worker LOGIN PASSWORD '{WORKER_PASSWORD}' NOSUPERUSER NOBYPASSRLS"
                     )
+                    c.execute("CREATE ROLE evalry_worker_scoped NOLOGIN")
+                    for t in ("acme", "globex"):  # one login per tenant, as an operator would create them
+                        c.execute(
+                            f"CREATE ROLE evalry_w_{t} LOGIN PASSWORD '{WORKER_PASSWORD}' NOSUPERUSER NOBYPASSRLS "
+                            "IN ROLE evalry_worker_scoped"
+                        )
                 break
             except psycopg.OperationalError:
                 if time.monotonic() > deadline:
@@ -99,6 +113,9 @@ class PgDb:
     @property
     def worker_dsn(self) -> str:
         return self.server.dsn("evalry_worker", WORKER_PASSWORD, self.name)
+
+    def scoped_worker_dsn(self, tenant: str) -> str:
+        return self.server.dsn(f"evalry_w_{tenant}", WORKER_PASSWORD, self.name)
 
 
 @pytest.fixture

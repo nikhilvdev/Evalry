@@ -11,6 +11,7 @@ patch ownership) are listed as manual so they are not forgotten.
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import uuid
@@ -63,6 +64,7 @@ try:
     o['netlink_blocked'] = False
 except OSError:
     o['netlink_blocked'] = True
+o['apparmor'] = read('/proc/self/attr/current')
 o['root_opts'] = next((l.split()[3] for l in open('/proc/mounts') if l.split()[1] == '/'), '')
 print(json.dumps(o))
 """
@@ -189,7 +191,7 @@ def probe_checks(o: Mapping[str, object], env: Mapping[str, str]) -> list[Check]
     mem, pids = str(o.get("mem_max")), str(o.get("pids_max"))
     custom = (env.get("EVALRY_SECCOMP_PROFILE") or str(SECCOMP_PROFILE)) != "default"
     secrets = sorted(k for k in o["env_keys"] if _SECRET_NAME.search(k) and k not in _PUBLIC_VARS)  # type: ignore[attr-defined]
-    return [
+    out = [
         _c(
             "C6",
             "The sandbox runs as a non-root user",
@@ -274,6 +276,18 @@ def probe_checks(o: Mapping[str, object], env: Mapping[str, str]) -> list[Check]
             f"process limit reads {pids!r}",
         ),
     ]
+    if profile := env.get("EVALRY_APPARMOR_PROFILE"):
+        applied = str(o.get("apparmor"))
+        out.append(
+            _c(
+                "C11",
+                "The AppArmor profile is enforced",
+                applied == f"{profile} (enforce)",
+                f"{applied}",
+                f"container reports {applied!r}, expected '{profile} (enforce)': load the profile on this node (apparmor.profile)",
+            )
+        )
+    return out
 
 
 MANUAL = [
@@ -304,6 +318,49 @@ MANUAL = [
 ]
 
 
+def _cosign_verify(key: str, image: str) -> str | None:
+    """None when ``cosign`` verifies ``image`` against the public key, else why not."""
+    if not shutil.which("cosign"):
+        return "cosign is not installed on this node"
+    r = subprocess.run(
+        ["cosign", "verify", "--key", key, image], capture_output=True, text=True, timeout=60, check=False
+    )
+    return None if r.returncode == 0 else (r.stderr.strip().splitlines() or ["verification failed"])[-1]
+
+
+def signature_checks(env: Mapping[str, str]) -> list[Check]:
+    """Operator-added runner images must carry a signature from the operator's key (F14). The built-in image is pinned by digest."""
+    extra = [e for e in allowed_entries(env) if e != PYTHON_IMAGE]
+    if not extra:
+        return [
+            Check("S4", "Runner image signatures", "pass", "only the built-in digest-pinned image is allowed")
+        ]
+    key = env.get("EVALRY_COSIGN_PUBKEY")
+    if not key:
+        return [
+            Check(
+                "S4",
+                "Runner image signatures",
+                "warn",
+                f"{len(extra)} operator-added entries and EVALRY_COSIGN_PUBKEY is not set, so nothing verifies who built them",
+            )
+        ]
+    prefixes = [e for e in extra if e.endswith("/")]
+    bad = {e: why for e in extra if e not in prefixes if (why := _cosign_verify(key, e))}
+    return [
+        _c(
+            "S4",
+            "Runner image signatures",
+            not bad and not prefixes,
+            f"{len(extra)} images verified against {key}",
+            f"not verified: {bad}"
+            if bad
+            else f"registry prefixes cannot be verified, list images by digest: {prefixes}",
+            warn=not bad,
+        )
+    ]
+
+
 def run_node_checks(image: str = PYTHON_IMAGE, env: Mapping[str, str] | None = None) -> list[Check]:
     env = os.environ if env is None else env
     info = _docker_info()
@@ -316,7 +373,7 @@ def run_node_checks(image: str = PYTHON_IMAGE, env: Mapping[str, str] | None = N
                 "could not run `docker info`: is Docker running and is this user allowed to use it?",
             )
         ]
-    checks = host_checks(info, env)
+    checks = host_checks(info, env) + signature_checks(env)
     try:
         checks += probe_checks(_probe(image), env)
     except (RuntimeError, ValueError, KeyError, IndexError) as e:

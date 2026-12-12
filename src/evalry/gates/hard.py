@@ -8,6 +8,7 @@ key stands in for asymmetric signatures; key custody and an asymmetric scheme ar
 import hashlib
 import hmac
 import json
+import os
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -107,6 +108,11 @@ def decide(
         raise ValueError(
             f"Judge version {rule.grader_version!r} has no current passing calibration, so it cannot gate. "
             "Calibrate it (evalry judge-calibrate) and record the result, or gate on a deterministic grader."
+        )
+    if exceptions and os.environ.get("EVALRY_ALLOW_GATE_EXCEPTIONS") != "1":
+        raise ValueError(
+            "Gate exceptions are disabled: the bypass policy is 'no bypass'. Fix the failing task or change the suite through "
+            "review. A deliberate, recorded policy change is needed to set EVALRY_ALLOW_GATE_EXCEPTIONS=1."
         )
     if environment == "production" and not key:
         raise ValueError("Production gate decisions must be signed. Set a signing key (EVALRY_GATE_KEY).")

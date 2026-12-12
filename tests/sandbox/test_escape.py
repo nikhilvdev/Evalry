@@ -463,3 +463,53 @@ def test_the_probe_does_detect_a_weak_container_negative_control() -> None:
         failed
     )  # root, capabilities, writable root, no seccomp, no limits
     assert leftovers() == ""
+
+
+# -- resource exhaustion and node hygiene (security review R3, R4, R5, N2, H9) -------------------------------------------
+
+
+def test_output_flood_is_bounded_and_contained() -> None:
+    flood = "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n    sys.stderr.write('y' * 65536)"
+    r = run_python_tests(flood, PASS, timeout_s=8)
+    assert r.timed_out or r.exit_code != 0
+    assert len(r.stdout) + len(r.stderr) < 5_000_000  # the host keeps only a bounded tail, not gigabytes
+    assert leftovers() == ""
+
+
+def test_memory_fill_is_killed_by_the_memory_limit() -> None:
+    # Chunks of 16 MiB up to 1 GiB: the cap is hit early, instead of one huge allocation that makes the kernel thrash.
+    r = run_python_tests(
+        "blocks = []\nfor _ in range(64):\n    blocks.append(bytearray(b'x' * 16 * 1024**2))",
+        PASS,
+        timeout_s=20,
+    )
+    assert r.exit_code != 0  # OOM-killed at 256 MB; the host is untouched
+    assert leftovers() == ""
+
+
+def test_disk_fill_is_stopped() -> None:
+    code = "with open('/work/big', 'wb') as f:\n    for _ in range(4096):\n        f.write(b'z' * 1024**2)"
+    r = run_python_tests(code, PASS, timeout_s=30)
+    assert r.exit_code != 0  # fsize and the workspace size cap stop it well before 4 GB
+    assert leftovers() == ""
+
+
+def test_cloud_metadata_endpoint_unreachable() -> None:
+    code = "import socket\nsocket.create_connection(('169.254.169.254', 80), timeout=3)"
+    assert run_python_tests(code, PASS).exit_code != 0
+
+
+def test_orphaned_container_past_its_deadline_is_reaped() -> None:
+    from evalry.runner.sandbox import RUNNER_LABEL, reap_orphans
+
+    name = "evalry-orphan-probe"
+    subprocess.run(
+        ["docker", "run", "-d", "--rm", "--name", name, "--label", f"{RUNNER_LABEL}=1", "--label", "evalry.deadline=1",
+         "--network", "none", PYTHON_IMAGE, "sleep", "300"],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    try:
+        assert name in reap_orphans()  # a worker killed mid-run leaves exactly this behind
+        assert leftovers() == ""
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
