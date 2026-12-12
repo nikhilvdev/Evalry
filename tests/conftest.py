@@ -19,6 +19,14 @@ from evalry.storage.db import migrate
 from evalry.storage.pgstore import PostgresBackend
 
 PG_IMAGE = "postgres:16-alpine"
+
+
+@pytest.fixture(autouse=True)
+def _allow_gate_exceptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Gate exceptions are off by default (policy: no bypass); the tests of the mechanism switch it on explicitly."""
+    monkeypatch.setenv("EVALRY_ALLOW_GATE_EXCEPTIONS", "1")
+
+
 ADMIN_PASSWORD, APP_PASSWORD, WORKER_PASSWORD = (
     "admin-test-pw",
     "app-test-pw",
