@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from evalry import datasets as ds
+from evalry.dataset_checks import run_checks
 from evalry.storage.pgstore import PostgresBackend
 from tests.conftest import PgDb
 
@@ -33,7 +34,7 @@ def make_version(name: str = "v1") -> ds.DatasetVersion:
 def put(pg: PostgresBackend, tenant: str, v: ds.DatasetVersion) -> None:
     record, held = ds.split_version(v)
     first = ds.DatasetEvent(dataset_id=v.dataset_id, version=v.version, state="draft", actor="alice", at=NOW)
-    assert pg.put_dataset_version(tenant, "app", record, held, first)
+    assert pg.put_dataset_version(tenant, "app", record, held, first, run_checks(v))
 
 
 @pytest.fixture
@@ -157,9 +158,23 @@ def test_a_version_cannot_be_created_twice_and_the_first_copy_survives(pg: Postg
     )
     record, held = ds.split_version(other)
     first = ds.DatasetEvent(dataset_id="ds", version="v1", state="draft", actor="mallory", at=NOW)
-    assert not pg.put_dataset_version("acme", "app", record, held, first)
+    assert not pg.put_dataset_version("acme", "app", record, held, first, run_checks(other))
     kept = pg.get_dataset_record("acme", "app", "ds", "v1")
     assert kept is not None and kept.created_by == "alice"
     assert (
         len(pg.list_dataset_events("acme", "app", "ds", "v1")) == 1
     )  # the refused attempt left no event behind
+
+
+def test_check_reports_are_append_only_and_tenant_scoped(pg_db: PgDb, pg: PostgresBackend) -> None:
+    first = pg.list_check_reports("acme", "app", "ds", "v1")
+    assert (
+        len(first) == 1 and first[0].content_hash == make_version().content_hash
+    )  # written with the version
+    assert pg.put_check_report("acme", "app", first[0].model_copy(update={"ran_at": NOW}))
+    assert len(pg.list_check_reports("acme", "app", "ds", "v1")) == 2
+    for sql in ("UPDATE dataset_check_reports SET report = '{}'", "DELETE FROM dataset_check_reports"):
+        with psycopg.connect(pg_db.admin_dsn, autocommit=True) as c, pytest.raises(psycopg.Error):
+            c.execute(sql)  # even the admin role: the trigger forbids rewriting history
+    with as_tenant(pg_db.app_dsn, "acme") as c:
+        assert c.execute("SELECT DISTINCT tenant_id FROM dataset_check_reports").fetchall() == [("acme",)]

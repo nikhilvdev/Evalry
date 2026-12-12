@@ -71,6 +71,7 @@ def test_migrate_is_idempotent_and_records_a_checksum(pg_db: PgDb) -> None:
         ("0010_worker_tenants.sql", 64),
         ("0011_datasets.sql", 64),
         ("0012_scoped_worker_isolation.sql", 64),
+        ("0013_dataset_checks.sql", 64),
     ]
 
 

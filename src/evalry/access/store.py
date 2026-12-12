@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum, StrEnum
 
-from evalry import datasets, disputes, health, labeling, monitoring
+from evalry import dataset_checks, datasets, disputes, health, labeling, monitoring
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import GateDecision, GateException
 from evalry.images import check_image
@@ -76,9 +76,16 @@ class Store:
     """Owns all state. Handlers never touch it directly: they get a ``ScopedStore`` from ``view``."""
 
     def __init__(
-        self, audit: AuditLog, backend: Backend | None = None, objects: ObjectStore | None = None
+        self,
+        audit: AuditLog,
+        backend: Backend | None = None,
+        objects: ObjectStore | None = None,
+        check_config: dataset_checks.CheckConfig | None = None,
     ) -> None:
         self._audit = audit
+        self._check_config = (
+            check_config or dataset_checks.CheckConfig()
+        )  # sandbox runner and corpus for dataset checks
         self._b: Backend = backend or MemoryBackend()
         self._objects = objects  # when set, solution code lives here and the run row keeps only its digest
 
@@ -311,15 +318,42 @@ class ScopedStore:
         first = datasets.DatasetEvent(
             dataset_id=dataset_id, version=version, state="draft", actor=self._p.subject, at=full.created_at
         )
-        if not self._b.put_dataset_version(self._p.tenant_id, project_id, record, held_out, first):
+        # The checks need every item, held-out ones included, and the API can never read those back: so they run now, here.
+        report = dataset_checks.run_checks(full, self._s._check_config)
+        if not self._b.put_dataset_version(self._p.tenant_id, project_id, record, held_out, first, report):
             raise Conflict(
                 f"Dataset {dataset_id!r} version {version!r} already exists; dataset versions are immutable. Use a new version."
             )
+        target = f"{dataset_id}@{version}"
         self._record(
-            "dataset.created", project_id, f"{dataset_id}@{version}", content_hash=record.content_hash,
+            "dataset.created", project_id, target, content_hash=record.content_hash,
             items=str(len(items)), held_out=str(record.held_out_count), sensitivity=record.sensitivity,
         )  # fmt: skip
+        self._record_checks(project_id, target, report)
         return record.content_hash
+
+    def _record_checks(self, project_id: str, target: str, report: dataset_checks.CheckReport) -> None:
+        """Audit the outcome by counts and statuses only: never a finding's text, so no item content can reach the log."""
+        self._record(
+            "dataset.checked",
+            project_id,
+            target,
+            errors=str(len(report.errors())),
+            checks=",".join(f"{r.check}:{r.status}" for r in report.results),
+        )
+
+    def get_dataset_checks(
+        self, project_id: str, dataset_id: str, version: str
+    ) -> dataset_checks.CheckReport:
+        """The latest quality-check report for a version: what was found, what did not run and why."""
+        self._resolve(project_id, Action.READ)
+        self._dataset(project_id, dataset_id, version)
+        reports = self._b.list_check_reports(self._p.tenant_id, project_id, dataset_id, version)
+        if not reports:
+            raise NotFound(
+                f"Dataset {dataset_id!r} version {version!r} has no check report in project {project_id!r}."
+            )
+        return reports[-1]
 
     def _dataset(self, project_id: str, dataset_id: str, version: str) -> datasets.DatasetRecord:
         found = self._b.get_dataset_record(self._p.tenant_id, project_id, dataset_id, version)
@@ -373,6 +407,15 @@ class ScopedStore:
         except ValueError as e:
             self._deny(project_id, Action.APPROVE if to == "approved" else Action.SUBMIT, str(e))
             raise Conflict(str(e)) from e
+        if to == "approved":
+            blockers = self.get_dataset_checks(project_id, dataset_id, version).blockers()
+            if blockers:
+                msg = (
+                    f"Dataset {dataset_id!r} version {version!r} cannot be approved: {'; '.join(blockers)}. "
+                    "See its check report, then create a corrected version (versions are immutable)."
+                )
+                self._deny(project_id, Action.APPROVE, msg)
+                raise Conflict(msg)
         event = datasets.DatasetEvent(
             dataset_id=dataset_id,
             version=version,

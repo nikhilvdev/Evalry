@@ -13,6 +13,15 @@
   Version diff and coverage (empty splits, thin tags). Held-out items live in a table the API role can write but never read
   (only the worker roles can), every human-facing read drops them, and `merge` re-checks the hash on the runner side. In-memory
   and PostgreSQL backends; `ScopedStore` methods enforce roles and audit every step. No HTTP routes yet.
+- Dataset quality checks (plan §5 B): `evalry.dataset_checks` and migration 0013. Every new version is checked while it is
+  created, on all items including held-out ones (the API cannot read those back): schema, exact and near duplicates (a
+  held-out item overlapping a visible one is an error), secrets and PII (AWS, GitHub, Slack, sk-, JWT, private keys,
+  SSN, Luhn-valid card numbers, email, phone), label consistency, reference validation (reference passes, stub fails;
+  runs through an injected sandbox runner), contamination screening (against an operator-supplied JSONL corpus) and
+  drift/saturation (reported as not run: it needs run history). A finding names the item, the kind and the line, never
+  content or a matched value, and the audit log records counts and statuses only. A check that cannot run says `not_run`
+  with the reason. Approval is refused while a check failed or a required check did not run; the latest of several
+  append-only reports governs. `ScopedStore.get_dataset_checks` reads the report.
 - Migration 0012 closes a hole in 0010: `tenant_isolation` trusts a session setting the client chooses, so a scoped worker could
   read another tenant's suites (hidden tests) and jobs by setting it. Scoped workers are now bound only by their mapping.
 - Escape tests for output flooding (R5), memory fill (R3), disk fill (R4), the cloud metadata endpoint (N2) and orphaned

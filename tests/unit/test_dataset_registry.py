@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from evalry import dataset_checks as dc
 from evalry import datasets as ds
 from evalry.access.store import Conflict, NotFound, PermissionDenied, Principal, Role, ScopedStore, Store
 from evalry.audit.chain import AuditLog
@@ -34,9 +35,10 @@ def items(sensitivity: ds.Sensitivity = "internal") -> list[ds.DatasetItem]:
 
 
 class World:
-    def __init__(self, tmp_path: Path, backend: Backend) -> None:
+    def __init__(self, tmp_path: Path, backend: Backend, check_config: dc.CheckConfig | None = None) -> None:
+        self.backend = backend
         self.audit = AuditLog(tmp_path / "audit.jsonl")
-        self.store = Store(self.audit, backend)
+        self.store = Store(self.audit, backend, check_config=check_config)
         for tenant in ("acme", "globex"):
             self.store.bootstrap_tenant(tenant, f"{tenant}-admin", operator="ops")
             admin = self.as_(f"{tenant}-admin", tenant)
@@ -108,7 +110,9 @@ def test_only_an_approved_version_can_gate_and_every_step_is_recorded(w: World) 
     ]  # fmt: skip
     assert hist[1].note == "ready for review"
     actions = [e.action for e in w.audit.events() if e.action.startswith("dataset.")]
-    assert actions == ["dataset.created", "dataset.review", "dataset.approved", "dataset.deprecated"]
+    assert actions == [
+        "dataset.created", "dataset.checked", "dataset.review", "dataset.approved", "dataset.deprecated",
+    ]  # fmt: skip
     assert w.audit.verify() == []
 
 
@@ -209,3 +213,105 @@ def test_held_out_content_never_reaches_the_audit_log_or_any_read(w: World) -> N
     assert SECRET not in (w.audit.events() and "".join(e.model_dump_json() for e in w.audit.events()))
     assert SECRET not in a.dataset_diff("app", "ds", "v1", "v1").model_dump_json()
     assert SECRET not in "".join(e.model_dump_json() for e in a.dataset_history("app", "ds", "v1"))
+
+
+# -- quality checks on every new version (plan §5 B) -----------------------------------------------------------------------
+
+KEY = "AKIA" + "IOSFODNN7EXAMPLE"
+
+
+def test_every_new_version_gets_a_report_the_viewer_can_read(w: World) -> None:
+    digest = w.as_("acme-author").create_dataset_version("app", "ds", "v1", items())
+    report = w.as_("acme-viewer").get_dataset_checks("app", "ds", "v1")
+    assert report.content_hash == digest and report.blockers() == []
+    assert [r.check for r in report.results][:4] == [
+        "schema",
+        "duplicates",
+        "secrets_pii",
+        "label_consistency",
+    ]
+
+
+def test_a_secret_in_a_held_out_item_is_found_blocks_approval_and_never_leaks(w: World) -> None:
+    bad = [item("a"), item("h", "held_out", prompt="hidden", note=f"key {KEY}")]
+    author, approver = w.as_("acme-author"), w.as_("acme-approver")
+    author.create_dataset_version(
+        "app", "ds", "v1", bad
+    )  # a draft may have problems: that is what the report is for
+    report = author.get_dataset_checks("app", "ds", "v1")
+    assert [f.message for f in report.errors()] == ["AWS access key in content.note, line 1"]
+    author.move_dataset("app", "ds", "v1", "review")
+    with pytest.raises(Conflict, match="secrets_pii failed with 1 error"):
+        approver.move_dataset("app", "ds", "v1", "approved")
+    assert w.as_("acme-viewer").get_dataset("app", "ds", "v1").state == "review"
+    everything = report.model_dump_json() + "".join(e.model_dump_json() for e in w.audit.events())
+    everything += "".join(e.model_dump_json() for e in author.dataset_history("app", "ds", "v1"))
+    assert KEY not in everything and "hidden" not in everything
+    checked = [e for e in w.audit.events() if e.action == "dataset.checked"]
+    assert checked[-1].details["errors"] == "1" and "secrets_pii:failed" in checked[-1].details["checks"]
+
+
+REFERENCE_TASKS = [
+    item("a", prompt="task a", tests="assert True", reference="return 1", stub="BUG"),
+    item("b", "validation", prompt="task b"),
+]
+
+
+def test_a_required_check_that_could_not_run_blocks_approval(w: World) -> None:
+    w.as_("acme-author").create_dataset_version(
+        "app", "ds", "v1", REFERENCE_TASKS
+    )  # this world has no sandbox runner
+    w.as_("acme-author").move_dataset("app", "ds", "v1", "review")
+    with pytest.raises(Conflict, match="reference_validation did not run"):
+        w.as_("acme-approver").move_dataset("app", "ds", "v1", "approved")
+
+
+def test_with_a_sandbox_runner_a_valid_reference_task_can_be_approved(
+    tmp_path: Path, backend: Backend
+) -> None:
+    world = World(tmp_path, backend, dc.CheckConfig(runner=lambda code, tests: "BUG" not in code))
+    world.as_("acme-author").create_dataset_version("app", "ds", "v1", REFERENCE_TASKS)
+    world.as_("acme-author").move_dataset("app", "ds", "v1", "review")
+    world.as_("acme-approver").move_dataset("app", "ds", "v1", "approved")
+    assert world.as_("acme-viewer").get_dataset("app", "ds", "v1").state == "approved"
+
+
+def test_a_weak_task_fails_reference_validation_and_cannot_be_approved(
+    tmp_path: Path, backend: Backend
+) -> None:
+    runner = dc.CheckConfig(runner=lambda code, tests: True)  # everything "passes", so the stub passes too
+    world = World(tmp_path, backend, runner)
+    world.as_("acme-author").create_dataset_version(
+        "app", "ds", "v1", [item("a", prompt="p", tests="assert True", reference="return 1", stub="return 0")]
+    )
+    report = world.as_("acme-viewer").get_dataset_checks("app", "ds", "v1")
+    assert [f.message for f in report.errors()] == [
+        "the stub passes the tests, so the tests do not check anything"
+    ]
+    world.as_("acme-author").move_dataset("app", "ds", "v1", "review")
+    with pytest.raises(Conflict, match="reference_validation failed"):
+        world.as_("acme-approver").move_dataset("app", "ds", "v1", "approved")
+
+
+def test_the_latest_report_governs_so_a_later_clean_run_can_unblock_approval(w: World) -> None:
+    author, approver = w.as_("acme-author"), w.as_("acme-approver")
+    author.create_dataset_version("app", "ds", "v1", [item("a", prompt=f"key {KEY}")])
+    author.move_dataset("app", "ds", "v1", "review")
+    with pytest.raises(Conflict):
+        approver.move_dataset("app", "ds", "v1", "approved")
+    first = author.get_dataset_checks("app", "ds", "v1")
+    clean = first.model_copy(update={"results": [r for r in first.results if r.check != "secrets_pii"]})
+    assert w.backend.put_check_report("acme", "app", clean)
+    assert len(w.backend.list_check_reports("acme", "app", "ds", "v1")) == 2  # appended, the first is kept
+    approver.move_dataset("app", "ds", "v1", "approved")
+    assert not w.backend.put_check_report("acme", "app", clean.model_copy(update={"version": "nope"}))
+
+
+def test_reports_are_tenant_scoped_and_unknown_versions_are_not_found(w: World) -> None:
+    w.as_("acme-author").create_dataset_version("app", "ds", "v1", items())
+    with pytest.raises(NotFound):
+        w.as_("globex-viewer", "globex").get_dataset_checks("app", "ds", "v1")
+    with pytest.raises(NotFound):
+        w.as_("acme-viewer").get_dataset_checks("app", "ds", "v9")
+    with pytest.raises(NotFound):
+        w.as_("acme-viewer").get_dataset_checks("nope", "ds", "v1")

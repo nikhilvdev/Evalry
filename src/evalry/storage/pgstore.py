@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.audit.chain import GENESIS, AuditEvent
+from evalry.dataset_checks import CheckReport
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.disputes import Dispute, Resolution
 from evalry.gates.hard import GateDecision
@@ -350,6 +351,7 @@ class PostgresBackend:
         record: DatasetRecord,
         held_out: list[DatasetItem],
         first_event: DatasetEvent,
+        first_report: CheckReport,
     ) -> bool:
         with self._tx(tenant_id) as c:
             added = c.execute(
@@ -380,6 +382,17 @@ class PostgresBackend:
                     record.dataset_id,
                     record.version,
                     Jsonb(first_event.model_dump(mode="json")),
+                ),
+            )
+            c.execute(
+                "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id,
+                    project_id,
+                    record.dataset_id,
+                    record.version,
+                    Jsonb(first_report.model_dump(mode="json")),
                 ),
             )
         return True
@@ -457,6 +470,35 @@ class PostgresBackend:
                 (tenant_id, project_id, dataset_id, version),
             ).fetchall()
         return [DatasetEvent.model_validate(r[0]) for r in rows]
+
+    def put_check_report(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        try:
+            with self._tx(tenant_id) as c:
+                c.execute(
+                    "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        tenant_id,
+                        project_id,
+                        report.dataset_id,
+                        report.version,
+                        Jsonb(report.model_dump(mode="json")),
+                    ),
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            return False  # no such version
+        return True
+
+    def list_check_reports(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[CheckReport]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT report FROM dataset_check_reports WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                "AND version = %s ORDER BY seq",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchall()
+        return [CheckReport.model_validate(r[0]) for r in rows]
 
     # -- suites (immutable versions) --------------------------------------------------------------------------------
 

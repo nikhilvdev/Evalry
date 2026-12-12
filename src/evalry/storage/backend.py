@@ -8,6 +8,7 @@ import threading
 from datetime import datetime
 from typing import Protocol
 
+from evalry.dataset_checks import CheckReport
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.disputes import Dispute, Resolution
 from evalry.gates.hard import GateDecision
@@ -109,8 +110,9 @@ class Backend(Protocol):
         record: DatasetRecord,
         held_out: list[DatasetItem],
         first_event: DatasetEvent,
+        first_report: CheckReport,
     ) -> bool:
-        """Store an immutable version, its held-out items and its first lifecycle event together.
+        """Store an immutable version, its held-out items, its first lifecycle event and its first check report together.
         False if the version already exists."""
         ...
 
@@ -138,6 +140,16 @@ class Backend(Protocol):
         """Oldest first."""
         ...
 
+    def put_check_report(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        """Append a later run of the checks (the latest report governs approval). False if the version does not exist."""
+        ...
+
+    def list_check_reports(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[CheckReport]:
+        """Oldest first."""
+        ...
+
 
 class MemoryBackend:
     """For tests, local development and fake-provider environments. State is lost on restart."""
@@ -161,6 +173,7 @@ class MemoryBackend:
         self._datasets: dict[tuple[str, str, str, str], DatasetRecord] = {}
         self._held_out: dict[tuple[str, str, str, str], list[DatasetItem]] = {}
         self._dataset_events: dict[tuple[str, str, str, str], list[DatasetEvent]] = {}
+        self._check_reports: dict[tuple[str, str, str, str], list[CheckReport]] = {}
 
     def create_tenant(self, tenant_id: str, admin_subject: str) -> bool:
         with self._lock:
@@ -289,6 +302,7 @@ class MemoryBackend:
         record: DatasetRecord,
         held_out: list[DatasetItem],
         first_event: DatasetEvent,
+        first_report: CheckReport,
     ) -> bool:
         with self._lock:
             key = (tenant_id, project_id, record.dataset_id, record.version)
@@ -297,6 +311,7 @@ class MemoryBackend:
             self._datasets[key] = record
             self._held_out[key] = list(held_out)
             self._dataset_events[key] = [first_event]
+            self._check_reports[key] = [first_report]
             return True
 
     def get_dataset_record(
@@ -335,6 +350,20 @@ class MemoryBackend:
     ) -> list[DatasetEvent]:
         with self._lock:
             return list(self._dataset_events.get((tenant_id, project_id, dataset_id, version), []))
+
+    def put_check_report(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        with self._lock:
+            reports = self._check_reports.get((tenant_id, project_id, report.dataset_id, report.version))
+            if reports is None:
+                return False
+            reports.append(report)
+            return True
+
+    def list_check_reports(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[CheckReport]:
+        with self._lock:
+            return list(self._check_reports.get((tenant_id, project_id, dataset_id, version), []))
 
     def list_decisions(self, tenant_id: str, project_id: str) -> list[GateDecision]:
         with self._lock:
