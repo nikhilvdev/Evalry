@@ -73,6 +73,12 @@ def pg_server() -> Iterator[PgServer]:
                     c.execute(
                         f"CREATE ROLE evalry_worker LOGIN PASSWORD '{WORKER_PASSWORD}' NOSUPERUSER NOBYPASSRLS"
                     )
+                    c.execute("CREATE ROLE evalry_worker_scoped NOLOGIN")
+                    for t in ("acme", "globex"):  # one login per tenant, as an operator would create them
+                        c.execute(
+                            f"CREATE ROLE evalry_w_{t} LOGIN PASSWORD '{WORKER_PASSWORD}' NOSUPERUSER NOBYPASSRLS "
+                            "IN ROLE evalry_worker_scoped"
+                        )
                 break
             except psycopg.OperationalError:
                 if time.monotonic() > deadline:
@@ -99,6 +105,9 @@ class PgDb:
     @property
     def worker_dsn(self) -> str:
         return self.server.dsn("evalry_worker", WORKER_PASSWORD, self.name)
+
+    def scoped_worker_dsn(self, tenant: str) -> str:
+        return self.server.dsn(f"evalry_w_{tenant}", WORKER_PASSWORD, self.name)
 
 
 @pytest.fixture

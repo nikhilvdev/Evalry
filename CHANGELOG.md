@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- Security review follow-ups. Per-tenant worker roles (migration 0010): a login in `evalry_worker_scoped` mapped to a tenant in
+  `worker_tenants` sees only that tenant's jobs and suites, and `PostgresJobQueue` accepts it for claiming. Image signing:
+  `deploy/sign-images.sh` (cosign, by digest) and `node-check` item S4 verifying operator-added images against
+  `EVALRY_COSIGN_PUBKEY`. AppArmor: `runner/apparmor.profile` (Docker's template with IP, netlink, packet and raw sockets
+  denied) and `node-check` item C11 when `EVALRY_APPARMOR_PROFILE` is set. The AppArmor profile and cosign flow have not run on a
+  Linux node.
 - Scoring: `evalry.scoring` (composite with hard floors, unbiased `pass_at_k`, per-task stats) and `evalry.compare` (seeded
   paired bootstrap, regression gate that refuses underpowered runs).
 - Docker sandbox runner (`evalry.runner`) for untrusted code: pinned image digest, no network, non-root, read-only root, capped

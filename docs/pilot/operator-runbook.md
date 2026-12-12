@@ -161,7 +161,7 @@ uv run evalry worker --generator-url https://generator.internal:8001 --workers 4
 | `EVALRY_MAX_CONTAINERS` | Containers allowed at once per worker process (default 16). Run one worker process per node, or split the capacity |
 | `EVALRY_RUNNER_IMAGES` | Extra images allowed for repository tasks, exact digest-pinned references or registry prefixes ending in `/`. Whoever adds one owns its contents |
 | `EVALRY_DOCKER_RUNTIME` | For example `runsc` to use gVisor, if installed |
-| `EVALRY_SECCOMP_PROFILE`, `EVALRY_APPARMOR_PROFILE` | Seccomp defaults to the strict profile shipped with Evalry; set a file path to use your own or `default` for Docker's. AppArmor is off unless a loaded profile is named. A setting that cannot be honoured is an error, never a silent fallback |
+| `EVALRY_SECCOMP_PROFILE`, `EVALRY_APPARMOR_PROFILE` | Seccomp defaults to the strict profile shipped with Evalry; set a file path to use your own or `default` for Docker's. AppArmor is off unless a loaded profile is named (`evalry-sandbox`, see below). `EVALRY_COSIGN_PUBKEY` verifies operator-added images. A setting that cannot be honoured is an error, never a silent fallback |
 | `EVALRY_OBJECT_DIR` or `EVALRY_S3_*` | Only needed by workers running repository tasks, to read snapshots |
 
 Run `uv run evalry node-check` on the node before the first job and keep the output: it starts a probe container with the real
@@ -172,6 +172,37 @@ with your security owner; `--strict` turns it into a failure for nodes that must
 
 A strict seccomp profile is on by default (it refuses `ptrace`, `process_vm_readv/writev` and non-IP sockets);
 `EVALRY_SECCOMP_PROFILE=default` selects Docker's own profile if an approved image needs more.
+
+### One worker pool per tenant
+
+`evalry_worker` claims jobs across every tenant, so a compromised worker could read every tenant's hidden tests. Before a second
+tenant shares the platform, give each tenant its own worker login that the database restricts to that tenant. New databases get
+the `evalry_worker_scoped` group role from `deploy/postgres-init/`; on an existing database create it with `CREATE ROLE evalry_worker_scoped NOLOGIN;` **before** applying migration 0010 (the migration
+grants it access only if it exists), or grant by hand afterwards: `GRANT SELECT, UPDATE ON jobs TO evalry_worker_scoped; GRANT
+SELECT ON suites, worker_tenants TO evalry_worker_scoped;`. Then, as the admin:
+
+```
+CREATE ROLE evalry_w_acme LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '...' IN ROLE evalry_worker_scoped;
+INSERT INTO worker_tenants VALUES ('evalry_w_acme', 'acme');
+```
+
+Run that tenant's workers with `EVALRY_DB_WORKER_DSN` set to that login, on nodes that serve no other tenant. The login sees only
+its tenant's jobs and suites, and a scoped role with no mapping sees nothing. Retire `evalry_worker` once every tenant has its
+own.
+
+### Signed runner images and AppArmor
+
+Images you add with `EVALRY_RUNNER_IMAGES` should be signed by your build pipeline (`deploy/sign-images.sh`, by digest).
+Set `EVALRY_COSIGN_PUBKEY` to the public key file and `evalry node-check` verifies every added image with `cosign` (item S4);
+without the key it warns. On a Linux node with AppArmor, load the shipped profile and name it:
+
+```
+sudo apparmor_parser -r -W src/evalry/runner/apparmor.profile
+export EVALRY_APPARMOR_PROFILE=evalry-sandbox
+```
+
+`node-check` then fails unless the container reports the profile as enforced (item C11). The profile has not been loaded on a
+real node yet: run `node-check` and the sandbox escape tests on the node before relying on it.
 
 Add `evalry reap` to cron (every few minutes) on the runner node. It removes sandbox containers whose own deadline has passed,
 which can happen after a worker crash. It never touches a job still inside its deadline.
