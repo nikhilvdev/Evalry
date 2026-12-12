@@ -162,6 +162,21 @@ def test_a_scoped_worker_sees_and_claims_only_its_own_tenant(db: PgDb) -> None:
         acme.close()
 
 
+def test_a_scoped_worker_cannot_pick_another_tenant_through_the_session_setting(db: PgDb) -> None:
+    enqueue(db, job("g", tenant="globex"))
+    with psycopg.connect(db.admin_dsn, autocommit=True) as c:
+        c.execute("INSERT INTO worker_tenants VALUES ('evalry_w_acme', 'acme')")
+        c.execute(
+            "INSERT INTO suites (tenant_id, project_id, suite_version, tasks, content_hash, created_by) "
+            "VALUES ('globex', 'app', 'v1', '[]', repeat('a', 64), 'x')"
+        )
+    with psycopg.connect(db.scoped_worker_dsn("acme")) as c:
+        # tenant_isolation trusts this setting, which the client chooses: a scoped worker must be bound by its mapping instead
+        c.execute("SELECT set_config('evalry.tenant_id', 'globex', false)")
+        assert c.execute("SELECT count(*) FROM suites").fetchone() == (0,)
+        assert c.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
+
+
 def test_a_scoped_role_with_no_mapping_sees_nothing(db: PgDb) -> None:
     enqueue(db, job("a", tenant="acme"))
     q = PostgresJobQueue(db.scoped_worker_dsn("acme"))

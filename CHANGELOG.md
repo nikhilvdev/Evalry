@@ -6,6 +6,15 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Dataset registry (phase 3, plan §5 A): `evalry.datasets` and migration 0011. Immutable dataset versions with an
+  order-independent content hash, items with provenance (source, author, licence, date, synthetic flag, sensitivity), splits
+  (dev, validation, held_out) and tags. Lifecycle draft, review, approved, deprecated as append-only events; only an approved
+  version passes `require_approved_dataset`; a confidential or restricted version needs an approver other than its creator.
+  Version diff and coverage (empty splits, thin tags). Held-out items live in a table the API role can write but never read
+  (only the worker roles can), every human-facing read drops them, and `merge` re-checks the hash on the runner side. In-memory
+  and PostgreSQL backends; `ScopedStore` methods enforce roles and audit every step. No HTTP routes yet.
+- Migration 0012 closes a hole in 0010: `tenant_isolation` trusts a session setting the client chooses, so a scoped worker could
+  read another tenant's suites (hidden tests) and jobs by setting it. Scoped workers are now bound only by their mapping.
 - Escape tests for output flooding (R5), memory fill (R3), disk fill (R4), the cloud metadata endpoint (N2) and orphaned
   containers past their deadline (H9). `node-check` on Docker Desktop: 14 pass, 0 fail, 1 warn (H3). Trivy scan of the four
   pinned images (2026-12-12) found fixable HIGH/CRITICAL findings in all of them and the newest upstream tags have them too:

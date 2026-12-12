@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.audit.chain import GENESIS, AuditEvent
+from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.disputes import Dispute, Resolution
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
@@ -339,6 +340,123 @@ class PostgresBackend:
                 (tenant_id, project_id, batch_id),
             ).fetchall()
         return [Label.model_validate(r[0]) for r in rows]
+
+    # -- datasets (immutable versions, append-only lifecycle, held-out items the API role cannot read) -------------------
+
+    def put_dataset_version(
+        self,
+        tenant_id: str,
+        project_id: str,
+        record: DatasetRecord,
+        held_out: list[DatasetItem],
+        first_event: DatasetEvent,
+    ) -> bool:
+        with self._tx(tenant_id) as c:
+            added = c.execute(
+                "INSERT INTO dataset_versions (tenant_id, project_id, dataset_id, version, content_hash, sensitivity, "
+                "items, held_out_count, created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (
+                    tenant_id, project_id, record.dataset_id, record.version, record.content_hash, record.sensitivity,
+                    Jsonb([i.model_dump(mode="json") for i in record.items]), record.held_out_count,
+                    record.created_by, record.created_at,
+                ),
+            ).rowcount  # fmt: skip
+            if added != 1:
+                return False
+            # Write-only for the API role (migration 0011): it can store held-out items but never read them back.
+            c.execute(
+                "INSERT INTO dataset_held_out (tenant_id, project_id, dataset_id, version, items) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id, project_id, record.dataset_id, record.version,
+                    Jsonb([i.model_dump(mode="json") for i in held_out]),
+                ),
+            )  # fmt: skip
+            c.execute(
+                "INSERT INTO dataset_events (tenant_id, project_id, dataset_id, version, event) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id,
+                    project_id,
+                    record.dataset_id,
+                    record.version,
+                    Jsonb(first_event.model_dump(mode="json")),
+                ),
+            )
+        return True
+
+    def get_dataset_record(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetRecord | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT content_hash, sensitivity, items, held_out_count, created_by, created_at FROM dataset_versions "
+                "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchone()
+        if row is None:
+            return None
+        return DatasetRecord(
+            dataset_id=dataset_id, version=version, content_hash=row[0], sensitivity=row[1],
+            items=[DatasetItem.model_validate(i) for i in row[2]], held_out_count=row[3],
+            created_by=row[4], created_at=row[5],
+        )  # fmt: skip
+
+    def get_held_out_items(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetItem] | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT items FROM dataset_held_out "
+                "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchone()
+        return None if row is None else [DatasetItem.model_validate(i) for i in row[0]]
+
+    def list_datasets(self, tenant_id: str, project_id: str) -> list[str]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT dataset_id FROM dataset_versions WHERE tenant_id = %s AND project_id = %s GROUP BY dataset_id ORDER BY dataset_id COLLATE "C"',
+                (tenant_id, project_id),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def list_dataset_versions(self, tenant_id: str, project_id: str, dataset_id: str) -> list[str]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT version FROM dataset_versions WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                'ORDER BY version COLLATE "C"',
+                (tenant_id, project_id, dataset_id),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def put_dataset_event(self, tenant_id: str, project_id: str, event: DatasetEvent) -> bool:
+        try:
+            with self._tx(tenant_id) as c:
+                c.execute(
+                    "INSERT INTO dataset_events (tenant_id, project_id, dataset_id, version, event) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        tenant_id,
+                        project_id,
+                        event.dataset_id,
+                        event.version,
+                        Jsonb(event.model_dump(mode="json")),
+                    ),
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            return False  # no such version
+        return True
+
+    def list_dataset_events(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetEvent]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT event FROM dataset_events WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                "AND version = %s ORDER BY seq",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchall()
+        return [DatasetEvent.model_validate(r[0]) for r in rows]
 
     # -- suites (immutable versions) --------------------------------------------------------------------------------
 

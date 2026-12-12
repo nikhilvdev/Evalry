@@ -8,6 +8,7 @@ import threading
 from datetime import datetime
 from typing import Protocol
 
+from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.disputes import Dispute, Resolution
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
@@ -101,6 +102,42 @@ class Backend(Protocol):
         """Oldest first."""
         ...
 
+    def put_dataset_version(
+        self,
+        tenant_id: str,
+        project_id: str,
+        record: DatasetRecord,
+        held_out: list[DatasetItem],
+        first_event: DatasetEvent,
+    ) -> bool:
+        """Store an immutable version, its held-out items and its first lifecycle event together.
+        False if the version already exists."""
+        ...
+
+    def get_dataset_record(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetRecord | None:
+        """Never includes held-out items."""
+        ...
+
+    def get_held_out_items(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetItem] | None:
+        """Runner side only: the Postgres API role is not allowed to read these."""
+        ...
+
+    def list_datasets(self, tenant_id: str, project_id: str) -> list[str]: ...
+    def list_dataset_versions(self, tenant_id: str, project_id: str, dataset_id: str) -> list[str]: ...
+    def put_dataset_event(self, tenant_id: str, project_id: str, event: DatasetEvent) -> bool:
+        """False if the version does not exist."""
+        ...
+
+    def list_dataset_events(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetEvent]:
+        """Oldest first."""
+        ...
+
 
 class MemoryBackend:
     """For tests, local development and fake-provider environments. State is lost on restart."""
@@ -121,6 +158,9 @@ class MemoryBackend:
         self._resolutions: dict[tuple[str, str, str], Resolution] = {}
         self._batches: dict[tuple[str, str, str], LabelBatch] = {}
         self._labels: dict[tuple[str, str, str], list[Label]] = {}
+        self._datasets: dict[tuple[str, str, str, str], DatasetRecord] = {}
+        self._held_out: dict[tuple[str, str, str, str], list[DatasetItem]] = {}
+        self._dataset_events: dict[tuple[str, str, str, str], list[DatasetEvent]] = {}
 
     def create_tenant(self, tenant_id: str, admin_subject: str) -> bool:
         with self._lock:
@@ -241,6 +281,60 @@ class MemoryBackend:
     def list_labels(self, tenant_id: str, project_id: str, batch_id: str) -> list[Label]:
         with self._lock:
             return list(self._labels.get((tenant_id, project_id, batch_id), []))
+
+    def put_dataset_version(
+        self,
+        tenant_id: str,
+        project_id: str,
+        record: DatasetRecord,
+        held_out: list[DatasetItem],
+        first_event: DatasetEvent,
+    ) -> bool:
+        with self._lock:
+            key = (tenant_id, project_id, record.dataset_id, record.version)
+            if key in self._datasets:
+                return False
+            self._datasets[key] = record
+            self._held_out[key] = list(held_out)
+            self._dataset_events[key] = [first_event]
+            return True
+
+    def get_dataset_record(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetRecord | None:
+        with self._lock:
+            return self._datasets.get((tenant_id, project_id, dataset_id, version))
+
+    def get_held_out_items(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetItem] | None:
+        with self._lock:
+            found = self._held_out.get((tenant_id, project_id, dataset_id, version))
+            return None if found is None else list(found)
+
+    def list_datasets(self, tenant_id: str, project_id: str) -> list[str]:
+        with self._lock:
+            return sorted({d for (t, p, d, _) in self._datasets if (t, p) == (tenant_id, project_id)})
+
+    def list_dataset_versions(self, tenant_id: str, project_id: str, dataset_id: str) -> list[str]:
+        with self._lock:
+            return sorted(
+                v for (t, p, d, v) in self._datasets if (t, p, d) == (tenant_id, project_id, dataset_id)
+            )
+
+    def put_dataset_event(self, tenant_id: str, project_id: str, event: DatasetEvent) -> bool:
+        with self._lock:
+            events = self._dataset_events.get((tenant_id, project_id, event.dataset_id, event.version))
+            if events is None:
+                return False
+            events.append(event)
+            return True
+
+    def list_dataset_events(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetEvent]:
+        with self._lock:
+            return list(self._dataset_events.get((tenant_id, project_id, dataset_id, version), []))
 
     def list_decisions(self, tenant_id: str, project_id: str) -> list[GateDecision]:
         with self._lock:
