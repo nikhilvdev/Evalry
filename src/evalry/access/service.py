@@ -8,9 +8,10 @@ mode needs no platform); it does not go through here.
 from collections.abc import Callable
 from datetime import datetime
 
-from evalry.access.store import Action, PermissionDenied, Role, ScopedStore
+from evalry.access import Action, Conflict, NotFound, PermissionDenied, Role, ScopedStore
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment, GateDecision, GateException, HardGateRule, decide
+from evalry.gates.regression import RegressionGateRule, Underpowered, decide_regression
 from evalry.generation.base import Generator
 from evalry.scheduler.suite import run_suite
 from evalry.schemas import RunRecord, Task
@@ -38,6 +39,20 @@ def submit_suite(
     return record
 
 
+def _calibrated(
+    scope: ScopedStore, project_id: str, grader: str, version: str, now: datetime | None
+) -> frozenset[str]:
+    """The judge versions that may gate. A rule on the judge needs its version among them, whatever kind of gate it is."""
+    calibrated = scope.calibrated_judges(project_id, now)
+    if grader == "judge" and version not in calibrated:
+        raise PermissionDenied(
+            f"Judge version {version!r} has no current passing calibration in project {project_id!r}, so it "
+            "cannot gate. Record a passing calibration (POST /v1/projects/{project}/judge-calibrations) or gate on a "
+            "deterministic grader."
+        )
+    return calibrated
+
+
 def gate_run(
     scope: ScopedStore,
     project_id: str,
@@ -63,16 +78,83 @@ def gate_run(
                 f"{e.approver!r} does not hold the approver role on project {project_id!r}, so they cannot approve "
                 f"an exception for task {e.task_id!r}. Name an approver or ask a project admin to grant the role."
             )
-    calibrated = scope.calibrated_judges(project_id, now)
-    if rule.grader == "judge" and rule.grader_version not in calibrated:
-        raise PermissionDenied(
-            f"Judge version {rule.grader_version!r} has no current passing calibration in project {project_id!r}, so it "
-            "cannot gate. Record a passing calibration (POST /v1/projects/{project}/judge-calibrations) or gate on a "
-            "deterministic grader."
+    calibrated = _calibrated(scope, project_id, rule.grader, rule.grader_version, now)
+    approved_hash = None
+    if rule.dataset:
+        approved_hash = scope.require_approved_dataset(
+            project_id, rule.dataset.dataset_id, rule.dataset.version
         )
+        if approved_hash != rule.dataset.content_hash:
+            raise Conflict(
+                f"Dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r} is approved with a different content "
+                "hash than the rule pins. Check the pinned hash (GET .../datasets/{dataset}/versions/{version})."
+            )
+    expected_held_out = None
+    if rule.require_held_out and rule.dataset:
+        expected_held_out = scope.held_out_task_ids(
+            project_id, rule.dataset.dataset_id, rule.dataset.version, rule.held_out_tags
+        )
+        if not expected_held_out:
+            tagged = f" tagged {rule.held_out_tags}" if rule.held_out_tags else ""
+            raise Conflict(
+                f"Dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r} lists no gradable held-out task"
+                f"{tagged}, so there is nothing to require. Use a version that has them, fix the tags, or drop "
+                "require_held_out."
+            )
+        unknown = sorted(set(rule.held_out_samples_by_task) - set(expected_held_out))
+        if unknown:
+            raise Conflict(
+                f"held_out_samples_by_task names {unknown}, which are not among the held-out tasks "
+                f"this rule requires in dataset {rule.dataset.dataset_id!r} version {rule.dataset.version!r}. Fix the task ids."
+            )
     decision = decide(
         record, rule, actor=scope.subject, environment=environment, project_id=project_id, tenant_id=scope.tenant_id,
         key=key, audit=audit, exceptions=exceptions, now=now, calibrated_judges=calibrated,
+        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out,
     )  # fmt: skip
+    scope.put_decision(project_id, decision)
+    return decision
+
+
+def gate_regression(
+    scope: ScopedStore,
+    project_id: str,
+    run_id: str,
+    rule: RegressionGateRule,
+    *,
+    environment: Environment,
+    key: bytes | None,
+    audit: AuditLog,
+    now: datetime | None = None,
+) -> GateDecision:
+    """Gate a stored run against the approved baseline the rule names. Needs the approver role.
+
+    Refuses (nothing is recorded) when the runs are too small for a regression gate to decide, or when the baseline was
+    approved in another environment: both are "cannot decide", not "decided". Slice warnings use the suite's tags and languages.
+    """
+    scope.require(project_id, Action.APPROVE)
+    record = scope.get_run(project_id, run_id)
+    baseline = scope.get_baseline(project_id, rule.baseline_id)
+    if baseline.environment != environment:
+        raise Conflict(
+            f"Baseline {baseline.baseline_id!r} was approved in {baseline.environment}, so it cannot gate in {environment}. "
+            f"Approve a baseline from a run in {environment}."
+        )
+    base_run = scope.get_run(project_id, baseline.run_id)
+    calibrated = _calibrated(scope, project_id, rule.grader, rule.grader_version, now)
+    try:  # slice warnings are a bonus: a suite that is not stored (an imported run) just means no slices
+        suite = scope.get_suite(project_id, rule.suite_version)
+    except NotFound:
+        suite = []
+    slices = {t.id: [f"language:{t.language}", *[f"tag:{x}" for x in t.tags]] for t in suite}
+    try:
+        decision = decide_regression(
+            record, base_run, baseline, rule, actor=scope.subject, environment=environment, project_id=project_id,
+            tenant_id=scope.tenant_id, key=key, audit=audit, now=now, slices=slices, calibrated_judges=calibrated,
+        )  # fmt: skip
+    except Underpowered as e:
+        raise Conflict(
+            f"{e} The run is not decided: nothing was recorded. Run the full tier, or do not gate on a regression."
+        ) from e
     scope.put_decision(project_id, decision)
     return decision

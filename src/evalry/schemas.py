@@ -3,18 +3,48 @@
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from evalry.safepath import safe_relpath
+from evalry.tasks.safepath import safe_relpath
 
 SCHEMA_VERSION: Literal["1"] = "1"
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DatasetRef(_Strict):
+    """An exact dataset version: the id, the version and the content hash recorded when it was approved (plan §5)."""
+
+    dataset_id: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    content_hash: str = Field(min_length=64, max_length=64)
+
+
+class SuiteSource(DatasetRef):
+    """The dataset version a suite was built from. ``held_out`` means runs of the suite also grade the version's held-out code
+    tasks, which a worker reads itself at run time; the suite stores none of their content."""
+
+    held_out: bool = False
+
+
+class OmitsWhenEmpty(BaseModel):
+    """Fields added after v1 (listed in ``OMIT_WHEN_EMPTY``) are left out of the JSON while empty (None, [], {} or False), so a
+    record that does not use them serialises exactly as before they existed and old hashes and signatures still verify."""
+
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset",)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        for name in self.OMIT_WHEN_EMPTY:
+            if name in data and data[name] in (None, [], {}, False):
+                del data[name]
+        return data
 
 
 class RepoSpec(_Strict):
@@ -152,12 +182,25 @@ class SampleResult(_Strict):
         return data
 
 
-class RunRecord(_Strict):
+class RunRecord(_Strict, OmitsWhenEmpty):
     schema_version: Literal["1"] = SCHEMA_VERSION
     run_id: str
     suite_version: str
     started_at: datetime
     results: list[SampleResult]
+    dataset: DatasetRef | None = Field(
+        default=None, description="The approved dataset version this run declared when it was requested."
+    )
+    held_out: list[str] = Field(
+        default=[],
+        description="Ids of the held-out tasks a worker graded in this run. Only a run graded by a worker can carry them.",
+    )
+    platform_graded: bool = Field(
+        default=False,
+        description="True only for a run the platform itself assembled from jobs its workers graded. An uploaded run is never "
+        "platform-graded, whatever it says, so it cannot serve as an approved baseline.",
+    )
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("dataset", "held_out", "platform_graded")
 
 
 def load_task(path: Path) -> Task:

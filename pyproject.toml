@@ -2,6 +2,8 @@
 name = "evalry"
 version = "0.1.0.dev0"
 description = "Evaluate AI-generated code in a sandbox: hidden tests in a separate container, N-sample suites with pass@k, paired-bootstrap run comparison, signed hard gates, and a multi-tenant API with roles and a hash-chained audit log."
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Nikhil Arora", email = "nikhil290192@gmail.com" }
 ]
@@ -42,3 +44,7 @@ line-length = 110
 
 [tool.mypy]
 strict = true
+
+[tool.pytest.ini_options]
+# A test stuck for 5 minutes dumps every thread's stack into the log, so a hung CI run names the hung test.
+faulthandler_timeout = 300

@@ -7,11 +7,11 @@ from evalry.generation.base import Generator, extract_code, generate_logged
 from evalry.graders.cache import GradeCache
 from evalry.graders.python_tests import DEFAULT_ISOLATION, Isolation, python_tests
 from evalry.judge.base import Judge, judge_logged
-from evalry.repo_tasks import Files
 from evalry.runner.sandbox import PYTHON_IMAGE, SEED
 from evalry.scheduler.repo_engine import run_agent_sample, run_repo_sample
 from evalry.schemas import GraderScore, SampleResult, Task
 from evalry.scoring.stats import composite
+from evalry.tasks.repo import Files
 
 
 def grade(

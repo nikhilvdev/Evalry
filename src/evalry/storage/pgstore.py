@@ -14,13 +14,16 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.audit.chain import GENESIS, AuditEvent
-from evalry.disputes import Dispute, Resolution
+from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
+from evalry.datasets.checks import CheckReport
+from evalry.evalops.disputes import Dispute, Resolution
+from evalry.evalops.labeling import Label, LabelBatch
+from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.baseline import Baseline
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.labeling import Label, LabelBatch
-from evalry.monitoring import Closure, Incident, Signal
-from evalry.schemas import RunRecord, Task
-from evalry.storage.backend import suite_hash
+from evalry.schemas import RunRecord, SuiteSource, Task
+from evalry.storage.backend import PendingValidation, suite_hash
 
 
 class UnsafeConnection(Exception):
@@ -185,6 +188,31 @@ class PostgresBackend:
 
     # -- judge calibrations (append-only) -----------------------------------------------------------------------------
 
+    def put_baseline(self, tenant_id: str, project_id: str, baseline: Baseline) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO baselines (tenant_id, project_id, baseline_id, run_id, environment, baseline, approved_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (tenant_id, project_id, baseline.baseline_id, baseline.run_id, baseline.environment,
+                 Jsonb(baseline.model_dump(mode="json")), baseline.approved_at),
+            ).rowcount == 1  # fmt: skip
+
+    def get_baseline(self, tenant_id: str, project_id: str, baseline_id: str) -> Baseline | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT baseline FROM baselines WHERE tenant_id = %s AND project_id = %s AND baseline_id = %s",
+                (tenant_id, project_id, baseline_id),
+            ).fetchone()
+        return None if row is None else Baseline.model_validate(row[0])
+
+    def list_baselines(self, tenant_id: str, project_id: str) -> list[Baseline]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT baseline FROM baselines WHERE tenant_id = %s AND project_id = %s ORDER BY baseline_id COLLATE "C"',
+                (tenant_id, project_id),
+            ).fetchall()
+        return [Baseline.model_validate(r[0]) for r in rows]
+
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._tx(tenant_id) as c:
             return c.execute(
@@ -340,16 +368,218 @@ class PostgresBackend:
             ).fetchall()
         return [Label.model_validate(r[0]) for r in rows]
 
+    # -- datasets (immutable versions, append-only lifecycle, held-out items the API role cannot read) -------------------
+
+    def put_dataset_version(
+        self,
+        tenant_id: str,
+        project_id: str,
+        record: DatasetRecord,
+        held_out: list[DatasetItem],
+        first_event: DatasetEvent,
+        first_report: CheckReport,
+    ) -> bool:
+        with self._tx(tenant_id) as c:
+            added = c.execute(
+                "INSERT INTO dataset_versions (tenant_id, project_id, dataset_id, version, content_hash, sensitivity, "
+                "items, held_out_count, held_out_gradable, held_out_tags, created_by, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (
+                    tenant_id, project_id, record.dataset_id, record.version, record.content_hash, record.sensitivity,
+                    Jsonb([i.model_dump(mode="json") for i in record.items]), record.held_out_count,
+                    Jsonb(record.held_out_gradable), Jsonb(record.held_out_tags), record.created_by, record.created_at,
+                ),
+            ).rowcount  # fmt: skip
+            if added != 1:
+                return False
+            # Write-only for the API role (migration 0011): it can store held-out items but never read them back.
+            c.execute(
+                "INSERT INTO dataset_held_out (tenant_id, project_id, dataset_id, version, items) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id, project_id, record.dataset_id, record.version,
+                    Jsonb([i.model_dump(mode="json") for i in held_out]),
+                ),
+            )  # fmt: skip
+            c.execute(
+                "INSERT INTO dataset_events (tenant_id, project_id, dataset_id, version, event) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id,
+                    project_id,
+                    record.dataset_id,
+                    record.version,
+                    Jsonb(first_event.model_dump(mode="json")),
+                ),
+            )
+            c.execute(
+                "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (
+                    tenant_id,
+                    project_id,
+                    record.dataset_id,
+                    record.version,
+                    Jsonb(first_report.model_dump(mode="json")),
+                ),
+            )
+        return True
+
+    def get_dataset_record(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetRecord | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT content_hash, sensitivity, items, held_out_count, created_by, created_at, held_out_gradable, held_out_tags "
+                "FROM dataset_versions "
+                "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchone()
+        if row is None:
+            return None
+        return DatasetRecord(
+            dataset_id=dataset_id, version=version, content_hash=row[0], sensitivity=row[1],
+            items=[DatasetItem.model_validate(i) for i in row[2]], held_out_count=row[3],
+            held_out_gradable=row[6], held_out_tags=row[7], created_by=row[4], created_at=row[5],
+        )  # fmt: skip
+
+    def get_held_out_items(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetItem] | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT items FROM dataset_held_out "
+                "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchone()
+        return None if row is None else [DatasetItem.model_validate(i) for i in row[0]]
+
+    def list_datasets(self, tenant_id: str, project_id: str) -> list[str]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT dataset_id FROM dataset_versions WHERE tenant_id = %s AND project_id = %s GROUP BY dataset_id ORDER BY dataset_id COLLATE "C"',
+                (tenant_id, project_id),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def list_dataset_versions(self, tenant_id: str, project_id: str, dataset_id: str) -> list[str]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT version FROM dataset_versions WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                'ORDER BY version COLLATE "C"',
+                (tenant_id, project_id, dataset_id),
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def put_dataset_event(self, tenant_id: str, project_id: str, event: DatasetEvent) -> bool:
+        try:
+            with self._tx(tenant_id) as c:
+                c.execute(
+                    "INSERT INTO dataset_events (tenant_id, project_id, dataset_id, version, event) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        tenant_id,
+                        project_id,
+                        event.dataset_id,
+                        event.version,
+                        Jsonb(event.model_dump(mode="json")),
+                    ),
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            return False  # no such version
+        return True
+
+    def list_dataset_events(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[DatasetEvent]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT event FROM dataset_events WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                "AND version = %s ORDER BY seq",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchall()
+        return [DatasetEvent.model_validate(r[0]) for r in rows]
+
+    def put_check_report(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        try:
+            with self._tx(tenant_id) as c:
+                c.execute(
+                    "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        tenant_id,
+                        project_id,
+                        report.dataset_id,
+                        report.version,
+                        Jsonb(report.model_dump(mode="json")),
+                    ),
+                )
+        except psycopg.errors.ForeignKeyViolation:
+            return False  # no such version
+        return True
+
+    def list_check_reports(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> list[CheckReport]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT report FROM dataset_check_reports WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s "
+                "AND version = %s ORDER BY seq",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchall()
+        return [CheckReport.model_validate(r[0]) for r in rows]
+
+    # The latest report of a version (aliased ``l``) still owes the reference-validation result.
+    _WAITING = (
+        "EXISTS (SELECT 1 FROM jsonb_array_elements(l.report -> 'results') e "
+        "WHERE e ->> 'check' = 'reference_validation' AND e ->> 'status' = 'not_run')"
+    )
+    _LATEST = (
+        "(SELECT report FROM dataset_check_reports r WHERE r.tenant_id = %s AND r.project_id = %s "
+        "AND r.dataset_id = %s AND r.version = %s ORDER BY r.seq DESC LIMIT 1) l"
+    )
+
+    def list_pending_validations(self, limit: int) -> list[PendingValidation]:
+        # No tenant is bound on purpose: the worker policies (migration 0014) decide which tenants this role may see.
+        with self._pool.connection() as conn, conn.transaction():
+            rows = conn.execute(
+                "SELECT v.tenant_id, v.project_id, v.dataset_id, v.version FROM dataset_versions v "
+                "JOIN LATERAL (SELECT report FROM dataset_check_reports r WHERE r.tenant_id = v.tenant_id "
+                "AND r.project_id = v.project_id AND r.dataset_id = v.dataset_id AND r.version = v.version "
+                f"ORDER BY r.seq DESC LIMIT 1) l ON true WHERE {self._WAITING} ORDER BY v.created_at LIMIT %s",
+                (limit,),
+            ).fetchall()
+        return [PendingValidation(*r) for r in rows]
+
+    def complete_validation(self, tenant_id: str, project_id: str, report: CheckReport) -> bool:
+        key = (tenant_id, project_id, report.dataset_id, report.version)
+        with self._tx(tenant_id) as c:
+            # The lock serializes two workers on one version; the guard then sees the first one's committed report.
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("/".join(key),))
+            return (
+                c.execute(
+                    "INSERT INTO dataset_check_reports (tenant_id, project_id, dataset_id, version, report) "
+                    f"SELECT %s, %s, %s, %s, %s WHERE EXISTS (SELECT 1 FROM {self._LATEST} WHERE {self._WAITING})",
+                    (*key, Jsonb(report.model_dump(mode="json")), *key),
+                ).rowcount
+                == 1
+            )
+
     # -- suites (immutable versions) --------------------------------------------------------------------------------
 
     def put_suite(
-        self, tenant_id: str, project_id: str, version: str, tasks: list[Task], created_by: str
+        self,
+        tenant_id: str,
+        project_id: str,
+        version: str,
+        tasks: list[Task],
+        created_by: str,
+        source: SuiteSource | None = None,
     ) -> str | None:
         digest = suite_hash(tasks)
         with self._tx(tenant_id) as c:
             added = c.execute(
-                "INSERT INTO suites (tenant_id, project_id, suite_version, content_hash, tasks, created_by) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "INSERT INTO suites (tenant_id, project_id, suite_version, content_hash, tasks, created_by, source) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 (
                     tenant_id,
                     project_id,
@@ -357,9 +587,18 @@ class PostgresBackend:
                     digest,
                     Jsonb([t.model_dump(mode="json") for t in tasks]),
                     created_by,
+                    Jsonb(source.model_dump()) if source else None,
                 ),
             ).rowcount
         return digest if added == 1 else None
+
+    def get_suite_source(self, tenant_id: str, project_id: str, version: str) -> SuiteSource | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT source FROM suites WHERE tenant_id = %s AND project_id = %s AND suite_version = %s",
+                (tenant_id, project_id, version),
+            ).fetchone()
+        return SuiteSource.model_validate(row[0]) if row and row[0] else None
 
     def get_suite(self, tenant_id: str, project_id: str, version: str) -> list[Task] | None:
         with self._tx(tenant_id) as c:

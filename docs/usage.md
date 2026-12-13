@@ -70,6 +70,87 @@ rehearsal; pushes to `main` record the production decision using the `EVALRY_GAT
 calling repository and runs `uv sync` there, so it works inside this repository; another repository needs a workflow that checks
 out Evalry alongside its own code (see [pilot/ci-gate.md](pilot/ci-gate.md)).
 
+### Gating on an approved dataset
+
+A rule can also pin the dataset version the run must be built from. The server, not the rule's author, vouches for it:
+
+```yaml
+name: smoke
+suite_version: v1
+grader_version: "2"
+dataset: {dataset_id: ds, version: v1, content_hash: "<64 hex characters from GET .../datasets/ds/versions/v1>"}
+```
+
+1. Approve the dataset version and build the suite from it: `PUT /suites/{version}/from-dataset` with
+   `{"dataset_id": "ds", "version": "v1"}` (optionally `"splits": ["dev"]`). The version must be approved. Its `code_task` items
+   with tests in the `dev` and `validation` splits become the suite's tasks, and the suite records the dataset id, version and hash.
+   The response lists `skipped` items (no tests, or not a code task) and why. **Held-out items never go into a suite**: a suite
+   stores its hidden tests where authors can read them back. Then request the run as usual: `POST /run-requests` declares the
+   suite's dataset by itself (it must still be approved, with the hash the suite recorded), and the run gets its own run id.
+   Naming a `dataset` in the request is optional and must match the suite's; a hand-written suite cannot declare one.
+
+   **Held-out items.** Add `"held_out"` to `splits` and runs of the suite also grade the version's held-out code tasks. The suite
+   stores none of their content: the API only knows their ids (the response counts `held_out_tasks`, and `held_out_skipped` for
+   held-out items that are not code tasks with tests). Each run queues one job per held-out task; the worker that claims it reads
+   the item itself, checks the whole version against the hash recorded when it was created, and grades it. In the run record a
+   held-out result keeps its scores and the generated code, but the graders' evidence is replaced by `withheld: held-out item`
+   (a failing test's output would quote the hidden test), and a failed held-out job shows only the kind of error. The generator
+   still receives the item's prompt, since it cannot answer without it; the tests, reference and stub never leave the worker.
+2. When the gate runs (`POST /runs/{id}/gate`), the registry must still hold that version **approved with the pinned hash**.
+   If it was deprecated, is not approved, or the pin names different content, the call is refused with `409` and nothing is
+   recorded. If the run declared no dataset or a different one, the gate **blocks**, with the reason in the signed decision, which
+   also records the dataset.
+3. A gate with no `dataset` behaves exactly as before. An uploaded run (`POST /runs`) may carry a `dataset` claim, but the
+   server only stores it if that version exists, is approved and the hash matches; it cannot prove an uploaded run used it.
+
+To require the held-out tasks too, add `require_held_out: true` (it needs `dataset`). The gate then blocks unless the run graded
+**every** gradable held-out task the registry lists for that version, each with a result; their scores count in the pass rate
+like any other task's, and the signed decision records how many (`held_out_graded`). Add `min_held_out_samples: N` to also
+require at least N **distinct samples** of each required held-out task (request the run with `samples` at least N); a gate on a
+single sample of a held-out task is weaker evidence than one on several, so set it for anything that blocks a release.
+`held_out_tags: [security]` narrows which held-out tasks are required to those carrying **at least one** of the tags (empty means
+all of them); the other held-out tasks may still be in the run and count in the pass rate, they just are not required. The API
+knows each held-out task's tags because the dataset record keeps them next to its id (labels only, never content), so versions
+created before migration 0018 select nothing: a tag no task carries is refused with `409`, never read as "require nothing".
+`held_out_samples_by_task: {task_id: N}` overrides that number for the named tasks, up or down (a hard task can need more
+samples than an easy one). A task id that is not a held-out task of the pinned version is refused with `409`: a typo must not
+quietly leave a task at the general minimum. A version with no gradable held-out task is
+refused with `409` (there is nothing to require), and an uploaded run (`POST /runs`) cannot carry held-out coverage at all: only
+a worker that read the items can vouch for it, so use a queued run of a suite built with the `held_out` split.
+
+The local `evalry gate` has no registry, so it refuses a rule that pins a dataset.
+
+### Gating on a regression against a baseline
+
+A hard gate asks "does this run pass?". A regression gate asks "is this run **worse than the one we approved**?", and it is the
+gate for prompt, model or agent changes, where nothing is simply right or wrong.
+
+1. **Approve a baseline.** `PUT /baselines/{id}` with `{"run_id": "...", "note": "..."}` (approver or higher). It records the
+   run, who approved it, when and in which environment, and never changes. Only a run the platform graded itself qualifies: an
+   uploaded run (`POST /runs`) is history and is refused, however it is labelled, and every result must have `rpc` isolation.
+   Production is the only environment whose baselines can gate production, so approve it from a production run.
+2. **Gate a new run against it.** `POST /runs/{run_id}/regression-gate` with a rule (approver or higher):
+
+```json
+{"rule": {"name": "nightly", "suite_version": "v1", "baseline_id": "release-1.4", "grader": "tests",
+          "grader_version": "2", "threshold": 0.02, "alpha": 0.05, "seed": 0}}
+```
+
+The primary metric is the per-task mean of that grader's score (a grader that did not run counts as 0). The gate takes the
+paired bootstrap interval of the change over tasks and **blocks only when the whole interval lies below minus `threshold`**;
+the same two runs and `seed` always give the same decision. The signed decision records `baseline_id` and the interval
+(`delta`: mean, lo, hi, n_tasks, min_samples). The rule names the baseline; there is no "latest".
+
+It blocks, without computing an interval, when the two runs are not comparable: another suite version, a different dataset,
+different tasks, a grader that did not run, a non-`rpc` result, or the run being the baseline itself. It **refuses** with `409`
+(nothing recorded) when it cannot decide: fewer than 100 tasks or 5 samples per task in either run, so a smoke run neither
+passes nor blocks a release; or a baseline approved in another environment. A judge can be the metric only while calibrated.
+
+**Slices warn, they do not gate.** For each language and tag among the suite's tasks with at least 10 tasks, the decision adds
+a warning if that slice's interval lies below minus the threshold. Only the declared primary metric can block.
+
+The local `evalry compare` still compares any two run files; it records nothing.
+
 ## 3. Run the server
 
 ```
@@ -111,15 +192,88 @@ Every call except `/healthz` needs `Authorization: Bearer <OIDC token>`; the ten
 | `PUT /v1/projects/{p}/members/{subject}` `{"role": "author"}` | admin | Grant a role. `DELETE` revokes |
 | `PUT /v1/projects/{p}/suites/{version}` `{"tasks": [...]}` | author | Create an immutable suite version; returns its content hash |
 | `GET /v1/projects/{p}/suites`, `.../suites/{version}` | viewer, author | List versions; read tasks with hidden tests |
+| `PUT /v1/projects/{p}/datasets/{d}/versions/{v}` `{"items": [...]}` | author | Create an immutable dataset version in draft and run the quality checks; returns the content hash, the error count and what blocks approval |
+| `GET /v1/projects/{p}/datasets`, `.../datasets/{d}/versions` | viewer | List datasets and their versions (paged) |
+| `GET /v1/projects/{p}/datasets/{d}/versions/{v}` | viewer | A version's summary: hash, state, item count, held-out count (no items) |
+| `GET /v1/projects/{p}/datasets/{d}/versions/{v}/items?split=&tag=` | viewer | The version's items in id order (paged, filterable). Held-out items are never returned |
+| `GET /v1/projects/{p}/datasets/{d}/versions/{v}/checks`, `/history`, `/coverage` | viewer | Quality-check report (findings name the item and line, never content), lifecycle history, split and tag coverage |
+| `GET /v1/projects/{p}/datasets/{d}/diff?old=v1&new=v2` | viewer | Items added, removed and changed between two versions |
+| `POST /v1/projects/{p}/datasets/{d}/versions/{v}/state` `{"to": "review"}` | author (review, back to draft), approver (approved, deprecated) | Move a version through draft, review, approved, deprecated. Approval is refused while a quality check failed or a required one did not run; a confidential or restricted version needs an approver other than its creator |
 | `POST /v1/projects/{p}/runs` (a run record) | author | Store a run produced elsewhere; run ids cannot be reused |
 | `GET /v1/projects/{p}/runs`, `.../runs/{id}` | viewer | List and read runs |
 | `POST /v1/projects/{p}/runs/{id}/gate` `{"rule": {...}, "exceptions": [...]}` | approver | Record a signed gate decision |
 | `GET /v1/projects/{p}/decisions/{id}` | viewer | Read a decision |
 
-Errors are JSON `{"error": "..."}` saying what happened and what to do: 401 sign in again, 403 role too low, 404 not found or not
-yours, 409 already exists (runs, decisions and suites are immutable).
+Errors are always JSON `{"error": "..."}` saying what happened and what to do, with one extra field on 422, `problems`: a list
+of `{"field", "message"}`. Error responses never contain the values you sent. 401 sign in again, 403 role too low, 404 not found
+or not yours, 409 the state does not allow it (runs, decisions, suite and dataset versions are immutable), 422 the request is not
+valid, 500 a server fault with no detail.
+
+**Pagination.** Every list takes `limit` (1 to 200, default 50) and `cursor`, and answers `{"items": [...], "next_cursor": "..."}`;
+`next_cursor` is null on the last page. Pass it back as `cursor` unchanged: it is opaque, and a bad one is a 400. Lists sorted by id
+(runs, suites, datasets, versions, items) page by key, so an item created while you walk is never repeated or skipped; the
+chronological lists (history, disputes, incidents, calibrations) only grow at the end, so their pages stay valid too.
+
+**Dataset item content.** An item's `content` is one of three shapes, chosen by `kind`. Unknown fields are rejected, so a typo
+such as `refrence` is an error, not a silent omission.
+
+```json
+{"kind": "code_task", "prompt": "Write fizzbuzz(n).", "language": "python",
+ "tests": "assert fizzbuzz(3) == 'Fizz'", "reference": "def fizzbuzz(n): ...", "stub": "def fizzbuzz(n): pass"}
+{"kind": "text_label", "prompt": "Is this snippet safe to run?", "label": "unsafe"}
+{"kind": "custom", "data": {"any": "shape your eval needs"}}
+```
+
+`code_task` needs only `prompt`; `tests`, `reference` and `stub` let the quality checks confirm the reference passes the tests and
+the stub fails them. `text_label` feeds the label-consistency check, and `label` keeps its type (a string stays a string, a number
+a number). `custom` holds anything inside `data`; it is still scanned for secrets and PII. The full schema is in
+[`schemas/openapi.json`](../schemas/openapi.json).
+
+**Reference validation.** If an item has `tests`, the quality checks must also run its `reference` (it has to pass the tests) and its
+`stub` (it has to fail them), and that needs the sandbox, so a worker does it, not the API. Right after you create the version its
+check report shows `reference_validation` as `not_run` and the version cannot be approved; once an operator's
+`evalry dataset-validate` has run (usually seconds), the report is replaced by the result, with `ran_by` naming who ran it. A version
+whose reference fails or whose stub passes cannot be approved: versions are immutable, so fix the item in a new version.
+
+`PUT` of a suite or dataset version is idempotent: the identical content again returns 200 with the same hash (so a retry after a
+lost response is safe), and different content under the same name is 409. A new version returns 201 and a `Location` header.
+
+The API is described by an OpenAPI document: served at `/openapi.json` and committed as [`schemas/openapi.json`](../schemas/openapi.json),
+which a test keeps in step with the code. Regenerate it after an intended API change with
+`uv run python -m evalry.api.contract > schemas/openapi.json` and review the diff: it is the public contract.
 
 ## 5. Develop
+
+**Where API code goes.** `evalry/api/` is layered, and dependencies point one way (router, service, store); a test checks it.
+
+| Part | Folder | What belongs there |
+| --- | --- | --- |
+| Routes (controllers) | `routers/<area>.py` | Parse the request, call a service or the store, shape the response. No business logic |
+| Services | `services/<area>.py` | Anything that is more than one store call (queueing a run, recording a calibration). No HTTP |
+| Models | `schemas/<area>.py` | Request and response models. No docstrings on a model unless you want them in the OpenAPI document |
+| Plumbing | `core/` | `auth` (token verification), `deps` (the caller's scoped store, the app context), `params` (path types), `paging`, `responses`, `errors` (every error response), `middleware` (the request log) |
+| Contract | `contract/` | The OpenAPI document: `operations.py` holds the tags and summaries, `builder.py` completes the spec, `models.py` the error shape |
+| Entry points | `app.py`, `server.py` | `create_app` wires the pieces; `server.py` reads the environment and starts it. Nothing else lives at the root |
+
+**Where CLI code goes.** `evalry/cli/` follows the same idea: `commands/<area>.py` holds one area's subcommands (a `register(sub)`
+function that adds them and sets each one's `handler`, then the handlers), `parser.py` builds the parser from the list in
+`commands/__init__.py`, `common.py` holds what commands share, and `api_client.py` is the one place the CLI calls the API. A new
+command is a handler plus a `register` entry; commands do not import each other (a test checks it).
+
+**Where access code goes.** `evalry/access/` is the one place roles and tenant scoping are enforced. `store.py` owns the state;
+`scoped/` holds `ScopedStore`, assembled from one mixin per domain (`scoped/<domain>.py`) on `scoped/base.py`, whose
+`_resolve` is the single role check. A new domain operation is a method on that domain's mixin that starts with `_resolve`; a new
+domain is a new mixin listed in `scoped/__init__.py`. Domains do not call each other (a test checks it); share code through the base.
+
+**Where tests go.** `tests/unit/<package>/` mirrors `evalry/<package>/` (`tests/unit/api/`, `tests/unit/datasets/`, ...), so a change
+and its tests sit under the same name and one area runs alone with `uv run pytest tests/unit/api`. `tests/sandbox/` needs Docker,
+`tests/golden/` holds the saved solutions whose scores must not drift, and `tests/unit/architecture/` holds the guards on the
+layout itself. Shared builders live in `tests/helpers/` and shared fixtures in `tests/conftest.py`; a test never imports another
+test (a test checks it).
+
+To add an endpoint: add the model to `schemas/`, the handler to the router for its area (register a new router in
+`routers/__init__.py`), a service if it needs one, an entry in `contract.OPERATIONS`, then regenerate `schemas/openapi.json` and
+review the diff. Roles and tenant scoping are not here: they live in `evalry.access`.
 
 ```
 uv run ruff format . && uv run ruff check . && uv run mypy src tests && uv run pytest

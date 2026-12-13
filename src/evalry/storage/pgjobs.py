@@ -2,7 +2,8 @@
 
 Two ways to connect, chosen by ``tenant_id``. With one, the connection is bound to that tenant by row-level security (the API's
 view: enqueue and read its own jobs). Without one, the connection must be the ``evalry_worker`` role, which claims across
-tenants; the database grants that role this table and nothing else. Claims are serialised by an advisory lock so concurrency and
+tenants (or a member of ``evalry_worker_scoped``, which sees only the tenants mapped to it in 0010); the database grants these
+roles this table and nothing else. Claims are serialised by an advisory lock so concurrency and
 budget limits hold across processes, and each holds a lease: if a worker dies, the next claim requeues its job (0003_jobs.sql).
 shortcut: no heartbeat, so a single job must finish within ``lease_s``; add one before jobs can run longer than that.
 """
@@ -17,17 +18,34 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.scheduler.jobs import Job, Priority, ProjectLimits, Stage, State
-from evalry.schemas import SampleResult, Task
+from evalry.schemas import DatasetRef, SampleResult, Task
 from evalry.storage.pgstore import UnsafeConnection
 
 _CLAIM_LOCK = 7_461_922_002  # arbitrary constant shared by every Evalry worker
-_COLS = "tenant_id, key, project_id, task_id, sample, stage, priority, state, attempts, max_attempts, error, result, run_id, suite_version"
+_COLS = "tenant_id, key, project_id, task_id, sample, stage, priority, state, attempts, max_attempts, error, result, run_id, suite_version, dataset, held_out"
 
 
 def _job(row: tuple[Any, ...]) -> Job:
-    t, key, project, task, sample, stage, prio, state, attempts, max_attempts, error, result, run, suite = row
+    (
+        t,
+        key,
+        project,
+        task,
+        sample,
+        stage,
+        prio,
+        state,
+        attempts,
+        max_attempts,
+        error,
+        result,
+        run,
+        suite,
+        dataset,
+        held_out,
+    ) = row
     return Job(
-        run_id=run, suite_version=suite, key=key, tenant_id=t, project_id=project, task_id=task, sample=sample, stage=Stage(stage),
+        run_id=run, suite_version=suite, held_out=held_out, dataset=DatasetRef.model_validate(dataset) if dataset else None, key=key, tenant_id=t, project_id=project, task_id=task, sample=sample, stage=Stage(stage),
         priority=Priority(prio), state=State(state), attempts=attempts, max_attempts=max_attempts, error=error,
         result=SampleResult.model_validate(result) if result is not None else None,
     )  # fmt: skip
@@ -51,16 +69,19 @@ class PostgresJobQueue:
         try:
             with self._pool.connection() as conn:
                 row = conn.execute(
-                    "SELECT rolsuper OR rolbypassrls, current_user FROM pg_roles WHERE rolname = current_user"
+                    "SELECT rolsuper OR rolbypassrls, current_user, "
+                    "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'evalry_worker_scoped') "
+                    "THEN pg_has_role(current_user, 'evalry_worker_scoped', 'member') ELSE false END "
+                    "FROM pg_roles WHERE rolname = current_user"
                 ).fetchone()
             if row is None or row[0]:
                 raise UnsafeConnection(
                     f"Database role {row[1] if row else '?'!r} is a superuser or has BYPASSRLS, so tenant isolation would "
-                    "not apply. Connect as evalry_app (tenant-bound) or evalry_worker."
+                    "not apply. Connect as evalry_app (tenant-bound), evalry_worker or a scoped worker role."
                 )
-            if tenant_id is None and row[1] != "evalry_worker":
+            if tenant_id is None and row[1] != "evalry_worker" and not row[2]:
                 raise UnsafeConnection(
-                    f"Claiming across tenants needs the evalry_worker role, not {row[1]!r}. "
+                    f"Claiming needs the evalry_worker role or a member of evalry_worker_scoped, not {row[1]!r}. "
                     "Pass tenant_id for a tenant-scoped view."
                 )
         except BaseException:
@@ -101,10 +122,11 @@ class PostgresJobQueue:
         """Idempotent: an existing key returns the stored job untouched, whatever its state."""
         with self._tx() as conn:
             conn.execute(
-                "INSERT INTO jobs (tenant_id, key, project_id, task_id, sample, stage, priority, max_attempts, run_id, suite_version) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, key) DO NOTHING",
+                "INSERT INTO jobs (tenant_id, key, project_id, task_id, sample, stage, priority, max_attempts, run_id, suite_version, dataset, held_out) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, key) DO NOTHING",
                 (job.tenant_id, job.key, job.project_id, job.task_id, job.sample, job.stage.value,
-                 int(job.priority), job.max_attempts, job.run_id, job.suite_version),
+                 int(job.priority), job.max_attempts, job.run_id, job.suite_version,
+                 Jsonb(job.dataset.model_dump()) if job.dataset else None, job.held_out),
             )  # fmt: skip
             row = conn.execute(
                 f"SELECT {_COLS} FROM jobs WHERE tenant_id = %s AND key = %s",
