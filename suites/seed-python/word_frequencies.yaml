@@ -1,0 +1,22 @@
+id: word_frequencies
+language: python
+tier: 1
+prompt: Write word_frequencies(text) returning a dict mapping each word to how many times it occurs. A word is a maximal run of ASCII letters; ignore case, so every key is lower-case. Digits, punctuation and spaces separate words.
+tests: |
+  assert word_frequencies('the cat and The dog') == {'the': 2, 'cat': 1, 'and': 1, 'dog': 1}
+  assert word_frequencies('') == {}
+  assert word_frequencies('Hello, hello! HELLO?') == {'hello': 3}
+  assert word_frequencies("it's 2 o'clock") == {'it': 1, 's': 1, 'o': 1, 'clock': 1}
+  assert word_frequencies('123 456') == {}
+reference: |
+  def word_frequencies(text):
+      import re
+      out = {}
+      for w in re.findall('[a-z]+', text.lower()):
+          out[w] = out.get(w, 0) + 1
+      return out
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

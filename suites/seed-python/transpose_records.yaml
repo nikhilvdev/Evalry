@@ -1,0 +1,21 @@
+id: transpose_records
+language: python
+tier: 1
+prompt: 'Write transpose_records(d) taking a dict that maps column names to equal-length lists and returning a list of row dicts: row i has each column name mapped to that column''s item i. An empty dict gives [].'
+tests: |
+  assert transpose_records({'a': [1, 2], 'b': [3, 4]}) == [{'a': 1, 'b': 3}, {'a': 2, 'b': 4}]
+  assert transpose_records({}) == []
+  assert transpose_records({'x': []}) == []
+  assert transpose_records({'x': ['p']}) == [{'x': 'p'}]
+  assert transpose_records({'k': [1, 2, 3]}) == [{'k': 1}, {'k': 2}, {'k': 3}]
+reference: |
+  def transpose_records(d):
+      if not d:
+          return []
+      n = len(next(iter(d.values())))
+      return [{k: v[i] for k, v in d.items()} for i in range(n)]
+tags:
+- category:transform
+- difficulty:medium
+- seed
+sensitivity: public

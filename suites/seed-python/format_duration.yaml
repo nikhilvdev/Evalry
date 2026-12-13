@@ -1,0 +1,30 @@
+id: format_duration
+language: python
+tier: 1
+prompt: Write format_duration(seconds) turning a non-negative number of seconds into hours, minutes and seconds such as '1h 1m 1s'. Leave out any unit that is zero, never use days, and return '0s' for 0.
+tests: |
+  assert format_duration(0) == '0s'
+  assert format_duration(59) == '59s'
+  assert format_duration(60) == '1m'
+  assert format_duration(3661) == '1h 1m 1s'
+  assert format_duration(3600) == '1h'
+  assert format_duration(7325) == '2h 2m 5s'
+  assert format_duration(86400) == '24h'
+  assert format_duration(3605) == '1h 5s'
+reference: |
+  def format_duration(seconds):
+      h, rem = divmod(seconds, 3600)
+      m, s = divmod(rem, 60)
+      parts = []
+      if h:
+          parts.append(str(h) + 'h')
+      if m:
+          parts.append(str(m) + 'm')
+      if s:
+          parts.append(str(s) + 's')
+      return ' '.join(parts) if parts else '0s'
+tags:
+- category:parsing
+- difficulty:medium
+- seed
+sensitivity: public

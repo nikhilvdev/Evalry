@@ -1,0 +1,24 @@
+id: count_pairs_with_sum
+language: python
+tier: 1
+prompt: Write count_pairs_with_sum(nums, target) returning how many pairs of positions i < j satisfy nums[i] + nums[j] == target.
+tests: |
+  assert count_pairs_with_sum([1, 2, 3, 4], 5) == 2
+  assert count_pairs_with_sum([1, 1, 1], 2) == 3
+  assert count_pairs_with_sum([], 0) == 0
+  assert count_pairs_with_sum([5], 10) == 0
+  assert count_pairs_with_sum([0, 0, 0, 0], 0) == 6
+  assert count_pairs_with_sum([2, 2, 3], 5) == 2
+reference: |
+  def count_pairs_with_sum(nums, target):
+      seen = {}
+      total = 0
+      for x in nums:
+          total += seen.get(target - x, 0)
+          seen[x] = seen.get(x, 0) + 1
+      return total
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

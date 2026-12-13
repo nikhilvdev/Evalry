@@ -1,0 +1,30 @@
+id: valid_brackets
+language: python
+tier: 1
+prompt: Write valid_brackets(s) returning True when every (, [ and { in s is closed by the matching bracket in the right order. Other characters are ignored. The empty string is valid.
+tests: |
+  assert valid_brackets('()[]{}') is True
+  assert valid_brackets('([{}])') is True
+  assert valid_brackets('(]') is False
+  assert valid_brackets('([)]') is False
+  assert valid_brackets('') is True
+  assert valid_brackets('(') is False
+  assert valid_brackets(')') is False
+  assert valid_brackets('a(b[c]d)e') is True
+  assert valid_brackets('((()') is False
+reference: |
+  def valid_brackets(s):
+      pairs = {')': '(', ']': '[', '}': '{'}
+      stack = []
+      for c in s:
+          if c in '([{':
+              stack.append(c)
+          elif c in pairs:
+              if not stack or stack.pop() != pairs[c]:
+                  return False
+      return not stack
+tags:
+- category:parsing
+- difficulty:medium
+- seed
+sensitivity: public

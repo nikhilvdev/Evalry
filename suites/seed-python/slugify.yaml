@@ -1,0 +1,21 @@
+id: slugify
+language: python
+tier: 1
+prompt: 'Write slugify(s) turning text into a URL slug: lower-case it, replace every run of characters that are not ASCII letters or digits with a single ''-'', and remove any ''-'' at the start or end.'
+tests: |
+  assert slugify('Hello, World!') == 'hello-world'
+  assert slugify('  spaces   everywhere ') == 'spaces-everywhere'
+  assert slugify('') == ''
+  assert slugify('!!!') == ''
+  assert slugify('A--B__C') == 'a-b-c'
+  assert slugify('Python 3.12 Release') == 'python-3-12-release'
+  assert slugify('already-slug') == 'already-slug'
+reference: |
+  def slugify(s):
+      import re
+      return re.sub('[^a-z0-9]+', '-', s.lower()).strip('-')
+tags:
+- category:parsing
+- difficulty:medium
+- seed
+sensitivity: public

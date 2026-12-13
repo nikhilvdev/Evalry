@@ -1,0 +1,27 @@
+id: from_roman
+language: python
+tier: 1
+prompt: Write from_roman(s) converting a valid Roman numeral (upper case, subtractive forms allowed) to an integer.
+tests: |
+  assert from_roman('I') == 1
+  assert from_roman('IV') == 4
+  assert from_roman('IX') == 9
+  assert from_roman('LVIII') == 58
+  assert from_roman('MCMXCIV') == 1994
+  assert from_roman('MMMCMXCIX') == 3999
+  assert from_roman('XLII') == 42
+reference: |
+  def from_roman(s):
+      v = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}
+      total = 0
+      for i, c in enumerate(s):
+          if i + 1 < len(s) and v[c] < v[s[i + 1]]:
+              total -= v[c]
+          else:
+              total += v[c]
+      return total
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,24 @@
+id: camel_to_snake
+language: python
+tier: 1
+prompt: 'Write camel_to_snake(s) converting camelCase to snake_case: put an underscore before every upper-case letter that is not the first character, and lower-case the whole result.'
+tests: |
+  assert camel_to_snake('camelCase') == 'camel_case'
+  assert camel_to_snake('camelCaseString') == 'camel_case_string'
+  assert camel_to_snake('already') == 'already'
+  assert camel_to_snake('') == ''
+  assert camel_to_snake('Title') == 'title'
+  assert camel_to_snake('aB') == 'a_b'
+reference: |
+  def camel_to_snake(s):
+      out = []
+      for i, c in enumerate(s):
+          if c.isupper() and i > 0:
+              out.append('_')
+          out.append(c.lower())
+      return ''.join(out)
+tags:
+- category:strings
+- difficulty:medium
+- seed
+sensitivity: public

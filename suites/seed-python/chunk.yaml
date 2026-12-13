@@ -1,0 +1,18 @@
+id: chunk
+language: python
+tier: 1
+prompt: Write chunk(lst, n) splitting lst into consecutive lists of length n; the last one may be shorter. n is at least 1. An empty list gives [].
+tests: |
+  assert chunk([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+  assert chunk([], 3) == []
+  assert chunk([1, 2, 3], 3) == [[1, 2, 3]]
+  assert chunk([1, 2, 3], 10) == [[1, 2, 3]]
+  assert chunk([1, 2, 3], 1) == [[1], [2], [3]]
+reference: |
+  def chunk(lst, n):
+      return [lst[i:i + n] for i in range(0, len(lst), n)]
+tags:
+- category:lists
+- difficulty:easy
+- seed
+sensitivity: public

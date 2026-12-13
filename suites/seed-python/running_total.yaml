@@ -1,0 +1,23 @@
+id: running_total
+language: python
+tier: 1
+prompt: 'Write running_total(nums) returning the list of prefix sums: the item at index i is the sum of nums[0..i].'
+tests: |
+  assert running_total([1, 2, 3, 4]) == [1, 3, 6, 10]
+  assert running_total([]) == []
+  assert running_total([5]) == [5]
+  assert running_total([1, -1, 1, -1]) == [1, 0, 1, 0]
+  assert running_total([0, 0]) == [0, 0]
+reference: |
+  def running_total(nums):
+      out = []
+      t = 0
+      for x in nums:
+          t += x
+          out.append(t)
+      return out
+tags:
+- category:lists
+- difficulty:easy
+- seed
+sensitivity: public

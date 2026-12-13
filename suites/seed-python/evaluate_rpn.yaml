@@ -1,0 +1,37 @@
+id: evaluate_rpn
+language: python
+tier: 1
+prompt: Write evaluate_rpn(tokens) evaluating a Reverse Polish expression given as a list of strings. Tokens are integers (possibly negative) or one of + - * /. Division of integers truncates toward zero. The expression is valid.
+tests: |
+  assert evaluate_rpn(['2', '1', '+', '3', '*']) == 9
+  assert evaluate_rpn(['4', '13', '5', '/', '+']) == 6
+  assert evaluate_rpn(['7']) == 7
+  assert evaluate_rpn(['7', '-2', '/']) == -3
+  assert evaluate_rpn(['-7', '2', '/']) == -3
+  assert evaluate_rpn(['-7', '-2', '/']) == 3
+  assert evaluate_rpn(['10', '6', '9', '3', '+', '-11', '*', '/', '*', '17', '+', '5', '+']) == 22
+  assert evaluate_rpn(['3', '4', '-']) == -1
+reference: |
+  def evaluate_rpn(tokens):
+      st = []
+      for tok in tokens:
+          if tok in ('+', '-', '*', '/'):
+              b = st.pop()
+              a = st.pop()
+              if tok == '+':
+                  st.append(a + b)
+              elif tok == '-':
+                  st.append(a - b)
+              elif tok == '*':
+                  st.append(a * b)
+              else:
+                  q = abs(a) // abs(b)
+                  st.append(q if (a >= 0) == (b >= 0) else -q)
+          else:
+              st.append(int(tok))
+      return st[0]
+tags:
+- category:parsing
+- difficulty:hard
+- seed
+sensitivity: public

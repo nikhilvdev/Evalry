@@ -1,0 +1,23 @@
+id: dedupe_records
+language: python
+tier: 1
+prompt: Write dedupe_records(records, key) taking a list of dicts and returning the list with later records removed when an earlier record has the same value under key. Keep the original order. Every record has that key.
+tests: |
+  assert dedupe_records([{'id': 1, 'v': 'a'}, {'id': 2, 'v': 'b'}, {'id': 1, 'v': 'c'}], 'id') == [{'id': 1, 'v': 'a'}, {'id': 2, 'v': 'b'}]
+  assert dedupe_records([], 'id') == []
+  assert dedupe_records([{'k': 'x'}, {'k': 'x'}], 'k') == [{'k': 'x'}]
+  assert dedupe_records([{'k': 1, 'z': 1}, {'k': 2, 'z': 1}], 'z') == [{'k': 1, 'z': 1}]
+reference: |
+  def dedupe_records(records, key):
+      seen = set()
+      out = []
+      for r in records:
+          if r[key] not in seen:
+              seen.add(r[key])
+              out.append(r)
+      return out
+tags:
+- category:transform
+- difficulty:medium
+- seed
+sensitivity: public

@@ -5772,6 +5772,50 @@
         "additionalProperties": true,
         "type": "object"
       },
+      "BaselineHealth": {
+        "properties": {
+          "baseline_id": {
+            "type": "string",
+            "title": "Baseline Id"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "suite_version": {
+            "type": "string",
+            "title": "Suite Version"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          },
+          "approved_by": {
+            "type": "string",
+            "title": "Approved By"
+          },
+          "age_days": {
+            "type": "integer",
+            "title": "Age Days"
+          },
+          "for_latest_suite": {
+            "type": "boolean",
+            "title": "For Latest Suite"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "baseline_id",
+          "run_id",
+          "suite_version",
+          "environment",
+          "approved_by",
+          "age_days",
+          "for_latest_suite"
+        ],
+        "title": "BaselineHealth"
+      },
       "BaselinePage": {
         "properties": {
           "items": {
@@ -5823,6 +5867,31 @@
           "run_id"
         ],
         "title": "BaselineRequest"
+      },
+      "BaselinesHealth": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "for_latest_suite": {
+            "type": "integer",
+            "title": "For Latest Suite",
+            "default": 0
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BaselineHealth"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BaselinesHealth"
       },
       "CalibrationPage": {
         "properties": {
@@ -6732,6 +6801,93 @@
         "title": "DatasetSummary",
         "description": "A dataset version without its items (read those from the items endpoint, a page at a time)."
       },
+      "DatasetVersionHealth": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "age_days": {
+            "type": "integer",
+            "title": "Age Days"
+          },
+          "waiting_validation": {
+            "type": "boolean",
+            "title": "Waiting Validation"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "version",
+          "state",
+          "age_days",
+          "waiting_validation",
+          "blockers"
+        ],
+        "title": "DatasetVersionHealth"
+      },
+      "DatasetsHealth": {
+        "properties": {
+          "versions": {
+            "type": "integer",
+            "title": "Versions",
+            "default": 0
+          },
+          "approved": {
+            "type": "integer",
+            "title": "Approved",
+            "default": 0
+          },
+          "in_review": {
+            "type": "integer",
+            "title": "In Review",
+            "default": 0
+          },
+          "draft": {
+            "type": "integer",
+            "title": "Draft",
+            "default": 0
+          },
+          "deprecated": {
+            "type": "integer",
+            "title": "Deprecated",
+            "default": 0
+          },
+          "waiting_validation": {
+            "type": "integer",
+            "title": "Waiting Validation",
+            "default": 0
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersionHealth"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DatasetsHealth"
+      },
       "Diff": {
         "properties": {
           "added": {
@@ -6959,6 +7115,18 @@
             },
             "type": "array",
             "title": "Issues"
+          },
+          "baselines": {
+            "$ref": "#/components/schemas/BaselinesHealth"
+          },
+          "regression": {
+            "$ref": "#/components/schemas/RegressionHealth"
+          },
+          "datasets": {
+            "$ref": "#/components/schemas/DatasetsHealth"
+          },
+          "held_out": {
+            "$ref": "#/components/schemas/HeldOutHealth"
           }
         },
         "additionalProperties": false,
@@ -7381,6 +7549,41 @@
         ],
         "title": "HardGateRule",
         "description": "What a run must satisfy. Names an approved suite version, never \"latest\"."
+      },
+      "HeldOutHealth": {
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset",
+            "description": "The dataset the latest run declared, as id@version."
+          },
+          "gradable": {
+            "type": "integer",
+            "title": "Gradable",
+            "default": 0
+          },
+          "graded_in_latest_run": {
+            "type": "integer",
+            "title": "Graded In Latest Run",
+            "default": 0
+          },
+          "gates_requiring": {
+            "type": "integer",
+            "title": "Gates Requiring",
+            "description": "Decisions made by a gate that required held-out coverage.",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "HeldOutHealth"
       },
       "IdPage": {
         "properties": {
@@ -7926,6 +8129,98 @@
         "title": "Provenance",
         "description": "Where an item came from. Production data never enters a dataset: use synthetic or masked equivalents."
       },
+      "RegressionDecisionHealth": {
+        "properties": {
+          "decision_id": {
+            "type": "string",
+            "title": "Decision Id"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "baseline_id": {
+            "type": "string",
+            "title": "Baseline Id"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "block"
+            ],
+            "title": "Outcome"
+          },
+          "decided_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Decided At"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean"
+          },
+          "lo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lo"
+          },
+          "hi": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hi"
+          },
+          "n_tasks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Tasks"
+          },
+          "warnings": {
+            "type": "integer",
+            "title": "Warnings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision_id",
+          "run_id",
+          "baseline_id",
+          "outcome",
+          "decided_at",
+          "mean",
+          "lo",
+          "hi",
+          "n_tasks",
+          "warnings"
+        ],
+        "title": "RegressionDecisionHealth"
+      },
       "RegressionDelta": {
         "properties": {
           "mean": {
@@ -8044,6 +8339,31 @@
         ],
         "title": "RegressionGateRule",
         "description": "What a candidate run must not do relative to an approved baseline. Names the baseline, never \"latest\"."
+      },
+      "RegressionHealth": {
+        "properties": {
+          "decisions": {
+            "type": "integer",
+            "title": "Decisions",
+            "default": 0
+          },
+          "blocked": {
+            "type": "integer",
+            "title": "Blocked",
+            "default": 0
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/RegressionDecisionHealth"
+            },
+            "type": "array",
+            "title": "Recent",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RegressionHealth"
       },
       "RepoSpec": {
         "properties": {

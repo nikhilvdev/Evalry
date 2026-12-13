@@ -1,0 +1,20 @@
+id: is_palindrome
+language: python
+tier: 1
+prompt: Write is_palindrome(s) returning True when s reads the same forwards and backwards, ignoring case and every character that is not a letter or digit. The empty string is a palindrome.
+tests: |
+  assert is_palindrome('A man, a plan, a canal: Panama') is True
+  assert is_palindrome('race a car') is False
+  assert is_palindrome('') is True
+  assert is_palindrome('.,') is True
+  assert is_palindrome('ab') is False
+  assert is_palindrome('No lemon, no melon') is True
+reference: |
+  def is_palindrome(s):
+      t = [c.lower() for c in s if c.isalnum()]
+      return t == t[::-1]
+tags:
+- category:strings
+- difficulty:easy
+- seed
+sensitivity: public

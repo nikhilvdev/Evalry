@@ -1,0 +1,45 @@
+id: parse_csv_line
+language: python
+tier: 1
+prompt: Write parse_csv_line(line) splitting one line of CSV into a list of strings. Fields are separated by commas. A field may be wrapped in double quotes, in which case commas inside it are part of the field and two double quotes in a row stand for one double quote. There are no newlines. An empty line gives one empty field, [''].
+tests: |
+  assert parse_csv_line('a,b,c') == ['a', 'b', 'c']
+  assert parse_csv_line('') == ['']
+  assert parse_csv_line('a,,c') == ['a', '', 'c']
+  assert parse_csv_line('"a,b",c') == ['a,b', 'c']
+  assert parse_csv_line('"say ""hi""",x') == ['say "hi"', 'x']
+  assert parse_csv_line(',') == ['', '']
+  assert parse_csv_line('"",a') == ['', 'a']
+  assert parse_csv_line('one') == ['one']
+reference: |
+  def parse_csv_line(line):
+      fields = []
+      cur = []
+      i = 0
+      inq = False
+      while i < len(line):
+          c = line[i]
+          if inq:
+              if c == '"':
+                  if i + 1 < len(line) and line[i + 1] == '"':
+                      cur.append('"')
+                      i += 1
+                  else:
+                      inq = False
+              else:
+                  cur.append(c)
+          elif c == '"':
+              inq = True
+          elif c == ',':
+              fields.append(''.join(cur))
+              cur = []
+          else:
+              cur.append(c)
+          i += 1
+      fields.append(''.join(cur))
+      return fields
+tags:
+- category:parsing
+- difficulty:hard
+- seed
+sensitivity: public

@@ -222,6 +222,8 @@ which can happen after a worker crash. It never touches a job still inside its d
 | --- | --- |
 | See how the platform and the suite are doing | `EVALRY_TOKEN=... uv run evalry health --api https://api.internal --project app --html health.html` |
 | Fail a CI job when health is critical | add `--fail-on critical` |
+| Know that dataset validation is not running | health warns "dataset versions have waited over a day for reference validation": start `evalry dataset-validate` on a node with Docker |
+| Know that the regression baseline is old | health warns when the newest baseline for the latest suite is over 60 days old: approve a recent full-tier run as a new baseline |
 | Watch for a worker that is stuck | a run that stays `running` with all jobs `queued`: check the worker is up and can reach Docker and the database |
 | Orphaned containers | `docker ps -a --filter name=evalry-`, then `evalry reap` |
 | Rotate the generator token | change it in `deploy/.env` and on the worker, restart both |

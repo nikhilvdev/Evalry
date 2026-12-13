@@ -1,0 +1,26 @@
+id: insertion_point
+language: python
+tier: 1
+prompt: Write insertion_point(nums, x) taking an ascending list and returning the index at which x should be inserted to keep the list ascending, placing it before any equal items (the lowest valid index).
+tests: |
+  assert insertion_point([1, 3, 5, 6], 5) == 2
+  assert insertion_point([1, 3, 5, 6], 2) == 1
+  assert insertion_point([1, 3, 5, 6], 7) == 4
+  assert insertion_point([1, 3, 5, 6], 0) == 0
+  assert insertion_point([], 3) == 0
+  assert insertion_point([2, 2, 2], 2) == 0
+reference: |
+  def insertion_point(nums, x):
+      lo, hi = 0, len(nums)
+      while lo < hi:
+          mid = (lo + hi) // 2
+          if nums[mid] < x:
+              lo = mid + 1
+          else:
+              hi = mid
+      return lo
+tags:
+- category:searching
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,21 @@
+id: merge_counts
+language: python
+tier: 1
+prompt: Write merge_counts(a, b) returning a new dict with every key of a and b; where both have a key, add the two integer values.
+tests: |
+  assert merge_counts({'a': 1, 'b': 2}, {'b': 3, 'c': 4}) == {'a': 1, 'b': 5, 'c': 4}
+  assert merge_counts({}, {}) == {}
+  assert merge_counts({'a': 1}, {}) == {'a': 1}
+  assert merge_counts({}, {'a': 1}) == {'a': 1}
+  assert merge_counts({'a': -1}, {'a': 1}) == {'a': 0}
+reference: |
+  def merge_counts(a, b):
+      out = dict(a)
+      for k, v in b.items():
+          out[k] = out.get(k, 0) + v
+      return out
+tags:
+- category:dicts
+- difficulty:easy
+- seed
+sensitivity: public

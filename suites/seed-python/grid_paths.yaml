@@ -1,0 +1,24 @@
+id: grid_paths
+language: python
+tier: 1
+prompt: Write grid_paths(rows, cols) returning the number of different routes from the top-left to the bottom-right cell of a grid with that many rows and columns, moving only right or down.
+tests: |
+  assert grid_paths(1, 1) == 1
+  assert grid_paths(3, 2) == 3
+  assert grid_paths(3, 7) == 28
+  assert grid_paths(1, 5) == 1
+  assert grid_paths(5, 1) == 1
+  assert grid_paths(10, 10) == 48620
+  assert grid_paths(2, 2) == 2
+reference: |
+  def grid_paths(rows, cols):
+      row = [1] * cols
+      for _ in range(rows - 1):
+          for j in range(1, cols):
+              row[j] += row[j - 1]
+      return row[-1]
+tags:
+- category:recursion
+- difficulty:medium
+- seed
+sensitivity: public

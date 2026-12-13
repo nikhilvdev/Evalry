@@ -1,0 +1,22 @@
+id: snake_to_camel
+language: python
+tier: 1
+prompt: Write snake_to_camel(s) converting snake_case to camelCase. Split on underscores and ignore empty parts; keep the first part as it is and capitalise the first letter of each later part.
+tests: |
+  assert snake_to_camel('snake_case_here') == 'snakeCaseHere'
+  assert snake_to_camel('single') == 'single'
+  assert snake_to_camel('') == ''
+  assert snake_to_camel('__leading_and__double__') == 'leadingAndDouble'
+  assert snake_to_camel('a_b') == 'aB'
+  assert snake_to_camel('___') == ''
+reference: |
+  def snake_to_camel(s):
+      parts = [p for p in s.split('_') if p]
+      if not parts:
+          return ''
+      return parts[0] + ''.join(p[:1].upper() + p[1:] for p in parts[1:])
+tags:
+- category:strings
+- difficulty:medium
+- seed
+sensitivity: public

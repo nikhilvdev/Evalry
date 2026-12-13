@@ -1,0 +1,27 @@
+id: clamp
+language: python
+tier: 1
+prompt: 'Write clamp(x, lo, hi) returning x limited to the range lo..hi: lo if x is below it, hi if x is above it, otherwise x. Raise ValueError if lo is greater than hi.'
+tests: |
+  assert clamp(5, 0, 10) == 5
+  assert clamp(-5, 0, 10) == 0
+  assert clamp(50, 0, 10) == 10
+  assert clamp(0, 0, 10) == 0
+  assert clamp(10, 0, 10) == 10
+  assert clamp(3, 3, 3) == 3
+  assert clamp(1.5, 1, 2) == 1.5
+  try:
+      clamp(1, 5, 2)
+      raise AssertionError('expected ValueError')
+  except ValueError:
+      pass
+reference: |
+  def clamp(x, lo, hi):
+      if lo > hi:
+          raise ValueError('lo must not exceed hi')
+      return lo if x < lo else hi if x > hi else x
+tags:
+- category:validation
+- difficulty:easy
+- seed
+sensitivity: public

@@ -1,0 +1,28 @@
+id: count_primes_below
+language: python
+tier: 1
+prompt: Write count_primes_below(n) returning how many prime numbers are strictly less than n.
+tests: |
+  assert count_primes_below(0) == 0
+  assert count_primes_below(2) == 0
+  assert count_primes_below(3) == 1
+  assert count_primes_below(10) == 4
+  assert count_primes_below(100) == 25
+  assert count_primes_below(1000) == 168
+  assert count_primes_below(20000) == 2262
+reference: |
+  def count_primes_below(n):
+      if n < 3:
+          return 0
+      sieve = [True] * n
+      sieve[0] = sieve[1] = False
+      for i in range(2, int(n ** 0.5) + 1):
+          if sieve[i]:
+              for j in range(i * i, n, i):
+                  sieve[j] = False
+      return sum(sieve)
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

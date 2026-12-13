@@ -1,0 +1,28 @@
+id: flatten_dict
+language: python
+tier: 1
+prompt: 'Write flatten_dict(d) turning nested dicts into one flat dict whose keys join the path of keys with ''.'', so {''a'': {''b'': 1}, ''c'': 2} becomes {''a.b'': 1, ''c'': 2}. Values that are not dicts are kept as they are. An empty nested dict contributes nothing. Keys are strings.'
+tests: |
+  assert flatten_dict({'a': {'b': 1}, 'c': 2}) == {'a.b': 1, 'c': 2}
+  assert flatten_dict({}) == {}
+  assert flatten_dict({'a': {}}) == {}
+  assert flatten_dict({'a': {'b': {'c': {'d': 4}}}}) == {'a.b.c.d': 4}
+  assert flatten_dict({'x': [1, 2], 'y': {'z': None}}) == {'x': [1, 2], 'y.z': None}
+  assert flatten_dict({'a': 1}) == {'a': 1}
+reference: |
+  def flatten_dict(d):
+      out = {}
+      def go(prefix, cur):
+          for k, v in cur.items():
+              key = prefix + '.' + k if prefix else k
+              if isinstance(v, dict):
+                  go(key, v)
+              else:
+                  out[key] = v
+      go('', d)
+      return out
+tags:
+- category:transform
+- difficulty:hard
+- seed
+sensitivity: public

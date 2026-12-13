@@ -1,0 +1,21 @@
+id: natural_sort
+language: python
+tier: 1
+prompt: 'Write natural_sort(strs) returning the strings in natural order: split each string into runs of digits and runs of other characters, compare the runs left to right, comparing digit runs as integers and other runs as ordinary (case-sensitive) strings. So ''file2'' comes before ''file10''. Strings that compare equal (such as ''img12'' and ''img012'') keep their original order.'
+tests: |
+  assert natural_sort(['file10', 'file2', 'file1']) == ['file1', 'file2', 'file10']
+  assert natural_sort([]) == []
+  assert natural_sort(['b2', 'a10', 'a2']) == ['a2', 'a10', 'b2']
+  assert natural_sort(['x']) == ['x']
+  assert natural_sort(['a1b2', 'a1b10', 'a1b1']) == ['a1b1', 'a1b2', 'a1b10']
+  assert natural_sort(['img12', 'img012', 'img3']) == ['img3', 'img12', 'img012']
+  assert natural_sort(['img012', 'img12', 'img3']) == ['img3', 'img012', 'img12']
+reference: |
+  def natural_sort(strs):
+      import re
+      return sorted(strs, key=lambda s: [int(p) if p.isdigit() else p for p in re.split(r'(\d+)', s)])
+tags:
+- category:searching
+- difficulty:hard
+- seed
+sensitivity: public

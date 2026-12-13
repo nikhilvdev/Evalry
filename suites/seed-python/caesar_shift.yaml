@@ -1,0 +1,29 @@
+id: caesar_shift
+language: python
+tier: 1
+prompt: Write caesar_shift(s, k) that shifts every ASCII letter of s forward by k places in the alphabet, wrapping around, keeping its case. k may be negative or larger than 26. Characters that are not ASCII letters are unchanged.
+tests: |
+  assert caesar_shift('abc', 1) == 'bcd'
+  assert caesar_shift('xyz', 3) == 'abc'
+  assert caesar_shift('Hello, World!', 13) == 'Uryyb, Jbeyq!'
+  assert caesar_shift('abc', -1) == 'zab'
+  assert caesar_shift('abc', 27) == 'bcd'
+  assert caesar_shift('abc', -53) == 'zab'
+  assert caesar_shift('', 5) == ''
+  assert caesar_shift('123 !?', 4) == '123 !?'
+reference: |
+  def caesar_shift(s, k):
+      out = []
+      for c in s:
+          if 'a' <= c <= 'z':
+              out.append(chr((ord(c) - 97 + k) % 26 + 97))
+          elif 'A' <= c <= 'Z':
+              out.append(chr((ord(c) - 65 + k) % 26 + 65))
+          else:
+              out.append(c)
+      return ''.join(out)
+tags:
+- category:strings
+- difficulty:medium
+- seed
+sensitivity: public

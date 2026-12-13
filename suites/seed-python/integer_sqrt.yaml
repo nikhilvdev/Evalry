@@ -1,0 +1,28 @@
+id: integer_sqrt
+language: python
+tier: 1
+prompt: Write integer_sqrt(n) returning the largest integer r with r * r <= n, for any non-negative integer n including very large ones. Do not use floating point.
+tests: |
+  assert integer_sqrt(0) == 0
+  assert integer_sqrt(1) == 1
+  assert integer_sqrt(15) == 3
+  assert integer_sqrt(16) == 4
+  assert integer_sqrt(17) == 4
+  assert integer_sqrt(10 ** 30) == 10 ** 15
+  assert integer_sqrt(10 ** 30 - 1) == 10 ** 15 - 1
+  assert integer_sqrt(2 ** 100 + 1) == 2 ** 50
+reference: |
+  def integer_sqrt(n):
+      if n < 2:
+          return n
+      x = 1 << ((n.bit_length() + 1) // 2)
+      while True:
+          y = (x + n // x) // 2
+          if y >= x:
+              return x
+          x = y
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

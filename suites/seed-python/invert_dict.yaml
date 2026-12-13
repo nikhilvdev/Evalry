@@ -1,0 +1,20 @@
+id: invert_dict
+language: python
+tier: 1
+prompt: Write invert_dict(d) returning a dict that maps each value of d to the sorted list of keys that have that value. Keys and values are strings.
+tests: |
+  assert invert_dict({'a': 'x', 'b': 'y', 'c': 'x'}) == {'x': ['a', 'c'], 'y': ['b']}
+  assert invert_dict({}) == {}
+  assert invert_dict({'a': 'z'}) == {'z': ['a']}
+  assert invert_dict({'b': 'q', 'a': 'q'}) == {'q': ['a', 'b']}
+reference: |
+  def invert_dict(d):
+      out = {}
+      for k, v in d.items():
+          out.setdefault(v, []).append(k)
+      return {v: sorted(ks) for v, ks in out.items()}
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

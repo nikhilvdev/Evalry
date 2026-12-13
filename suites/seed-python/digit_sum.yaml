@@ -1,0 +1,18 @@
+id: digit_sum
+language: python
+tier: 1
+prompt: Write digit_sum(n) returning the sum of the decimal digits of the absolute value of the integer n.
+tests: |
+  assert digit_sum(123) == 6
+  assert digit_sum(0) == 0
+  assert digit_sum(-45) == 9
+  assert digit_sum(1000) == 1
+  assert digit_sum(999999) == 54
+reference: |
+  def digit_sum(n):
+      return sum(int(c) for c in str(abs(n)))
+tags:
+- category:math
+- difficulty:easy
+- seed
+sensitivity: public

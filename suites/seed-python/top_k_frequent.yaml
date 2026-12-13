@@ -1,0 +1,22 @@
+id: top_k_frequent
+language: python
+tier: 1
+prompt: Write top_k_frequent(nums, k) returning the k values that occur most often, most frequent first. Break ties by the smaller value first. If there are fewer than k distinct values return all of them.
+tests: |
+  assert top_k_frequent([1, 1, 1, 2, 2, 3], 2) == [1, 2]
+  assert top_k_frequent([4, 4, 5, 5, 6], 2) == [4, 5]
+  assert top_k_frequent([], 3) == []
+  assert top_k_frequent([7], 5) == [7]
+  assert top_k_frequent([3, 1, 2], 2) == [1, 2]
+  assert top_k_frequent([9, 9, 8, 8, 8], 1) == [8]
+reference: |
+  def top_k_frequent(nums, k):
+      counts = {}
+      for x in nums:
+          counts[x] = counts.get(x, 0) + 1
+      return sorted(counts, key=lambda x: (-counts[x], x))[:k]
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

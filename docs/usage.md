@@ -43,6 +43,13 @@ uv run evalry compare baseline.json candidate.json --threshold 0.05   # exit 1 =
 
 A regression only blocks with at least 100 tasks and 5 samples per task; smaller runs are advisory.
 
+### A starter suite
+
+`suites/seed-python/` holds 107 synthetic Python tasks, enough for a regression gate. Load it into a project with
+`evalry suite-push suites/seed-python --api URL --project P --version seed-1` (author role; the version is then immutable). It is
+public, so use it to exercise the platform and to spot regressions of one generator against itself, not to compare models: see its
+README. Your own tasks follow the same file format (`id`, `language`, `prompt`, `tests`, optional `reference` and `tags`).
+
 ## 2. Gate a release in CI
 
 Write a rule (`gate.yaml`) naming the approved suite version:

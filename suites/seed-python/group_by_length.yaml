@@ -1,0 +1,20 @@
+id: group_by_length
+language: python
+tier: 1
+prompt: Write group_by_length(words) returning a dict that maps each word length to the list of words of that length, in their original order.
+tests: |
+  assert group_by_length(['a', 'bb', 'c', 'dd', 'eee']) == {1: ['a', 'c'], 2: ['bb', 'dd'], 3: ['eee']}
+  assert group_by_length([]) == {}
+  assert group_by_length(['', 'x']) == {0: [''], 1: ['x']}
+  assert group_by_length(['ab', 'ab']) == {2: ['ab', 'ab']}
+reference: |
+  def group_by_length(words):
+      out = {}
+      for w in words:
+          out.setdefault(len(w), []).append(w)
+      return out
+tags:
+- category:dicts
+- difficulty:easy
+- seed
+sensitivity: public

@@ -28,3 +28,23 @@ def get_json[T: BaseModel](api: str, path: str, model: type[T]) -> T:
         raise ApiError(f"the API returned {e.code}: {e.read().decode(errors='replace')[:300]}") from e
     except (OSError, ValueError) as e:
         raise ApiError(str(e)) from e
+
+
+def put_json[T: BaseModel](api: str, path: str, body: BaseModel, model: type[T]) -> tuple[int, T]:
+    """PUT ``body`` as JSON to ``path`` and return the HTTP status (201 new, 200 the same content again) with the parsed answer.
+    The token comes from the environment, never a flag, and https is required except for localhost."""
+    token = os.environ.get("EVALRY_TOKEN", "")
+    if not token:
+        raise ApiError("set EVALRY_TOKEN to an access token for the API.")
+    try:
+        require_https(api)
+        req = urllib.request.Request(
+            f"{api.rstrip('/')}{path}", data=body.model_dump_json().encode(), method="PUT",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )  # fmt: skip
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return int(resp.status), model.model_validate_json(resp.read())
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"the API returned {e.code}: {e.read().decode(errors='replace')[:300]}") from e
+    except (OSError, ValueError) as e:
+        raise ApiError(str(e)) from e

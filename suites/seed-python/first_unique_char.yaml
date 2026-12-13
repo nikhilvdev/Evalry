@@ -1,0 +1,22 @@
+id: first_unique_char
+language: python
+tier: 1
+prompt: Write first_unique_char(s) returning the index of the first character that occurs exactly once in s, or -1 if there is none.
+tests: |
+  assert first_unique_char('leetcode') == 0
+  assert first_unique_char('loveleetcode') == 2
+  assert first_unique_char('aabb') == -1
+  assert first_unique_char('') == -1
+  assert first_unique_char('z') == 0
+  assert first_unique_char('aabbc') == 4
+reference: |
+  def first_unique_char(s):
+      for i, c in enumerate(s):
+          if s.count(c) == 1:
+              return i
+      return -1
+tags:
+- category:strings
+- difficulty:easy
+- seed
+sensitivity: public

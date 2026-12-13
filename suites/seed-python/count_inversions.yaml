@@ -1,0 +1,37 @@
+id: count_inversions
+language: python
+tier: 1
+prompt: Write count_inversions(nums) returning the number of pairs of positions i < j with nums[i] > nums[j].
+tests: |
+  assert count_inversions([2, 4, 1, 3, 5]) == 3
+  assert count_inversions([1, 2, 3]) == 0
+  assert count_inversions([3, 2, 1]) == 3
+  assert count_inversions([]) == 0
+  assert count_inversions([1, 1, 1]) == 0
+  assert count_inversions([2, 1, 2, 1]) == 3
+  assert count_inversions(list(range(100, 0, -1))) == 4950
+reference: |
+  def count_inversions(nums):
+      def sort(a):
+          if len(a) < 2:
+              return a, 0
+          mid = len(a) // 2
+          left, x = sort(a[:mid])
+          right, y = sort(a[mid:])
+          merged, z = [], 0
+          i = j = 0
+          while i < len(left) and j < len(right):
+              if left[i] <= right[j]:
+                  merged.append(left[i])
+                  i += 1
+              else:
+                  merged.append(right[j])
+                  j += 1
+                  z += len(left) - i
+          return merged + left[i:] + right[j:], x + y + z
+      return sort(list(nums))[1]
+tags:
+- category:searching
+- difficulty:hard
+- seed
+sensitivity: public

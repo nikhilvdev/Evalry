@@ -1,0 +1,21 @@
+id: anagram_groups
+language: python
+tier: 1
+prompt: Write anagram_groups(words) grouping words that are anagrams of each other (same letters, case-sensitive). Return a list of groups; sort the words inside each group, and sort the groups by their first word.
+tests: |
+  assert anagram_groups(['eat', 'tea', 'tan', 'ate', 'nat', 'bat']) == [['ate', 'eat', 'tea'], ['bat'], ['nat', 'tan']]
+  assert anagram_groups([]) == []
+  assert anagram_groups(['a']) == [['a']]
+  assert anagram_groups(['ab', 'ba', 'Ab']) == [['Ab'], ['ab', 'ba']]
+  assert anagram_groups(['x', 'x']) == [['x', 'x']]
+reference: |
+  def anagram_groups(words):
+      groups = {}
+      for w in words:
+          groups.setdefault(''.join(sorted(w)), []).append(w)
+      return sorted(sorted(g) for g in groups.values())
+tags:
+- category:dicts
+- difficulty:hard
+- seed
+sensitivity: public

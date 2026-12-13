@@ -1,0 +1,34 @@
+id: is_valid_ipv4
+language: python
+tier: 1
+prompt: 'Write is_valid_ipv4(s) returning True for a dotted-quad IPv4 address: exactly four parts separated by dots, each part only ASCII digits, in the range 0 to 255, with no leading zeros (the part ''0'' is fine, ''01'' is not).'
+tests: |
+  assert is_valid_ipv4('192.168.1.1') is True
+  assert is_valid_ipv4('0.0.0.0') is True
+  assert is_valid_ipv4('255.255.255.255') is True
+  assert is_valid_ipv4('256.1.1.1') is False
+  assert is_valid_ipv4('1.2.3') is False
+  assert is_valid_ipv4('1.2.3.4.5') is False
+  assert is_valid_ipv4('01.2.3.4') is False
+  assert is_valid_ipv4('1.2.3.a') is False
+  assert is_valid_ipv4('') is False
+  assert is_valid_ipv4('1..2.3') is False
+  assert is_valid_ipv4('-1.2.3.4') is False
+reference: |
+  def is_valid_ipv4(s):
+      parts = s.split('.')
+      if len(parts) != 4:
+          return False
+      for p in parts:
+          if not p or not all('0' <= c <= '9' for c in p):
+              return False
+          if len(p) > 1 and p[0] == '0':
+              return False
+          if int(p) > 255:
+              return False
+      return True
+tags:
+- category:validation
+- difficulty:medium
+- seed
+sensitivity: public

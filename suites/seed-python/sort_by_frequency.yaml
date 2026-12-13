@@ -1,0 +1,21 @@
+id: sort_by_frequency
+language: python
+tier: 1
+prompt: Write sort_by_frequency(items) returning all the items reordered so values that occur more often come first, with equal frequencies ordered by smaller value first, and all copies of a value together.
+tests: |
+  assert sort_by_frequency([1, 1, 2, 2, 2, 3]) == [2, 2, 2, 1, 1, 3]
+  assert sort_by_frequency([]) == []
+  assert sort_by_frequency([4, 3, 4, 3]) == [3, 3, 4, 4]
+  assert sort_by_frequency([5]) == [5]
+  assert sort_by_frequency([2, 1, 2, 1, 3]) == [1, 1, 2, 2, 3]
+reference: |
+  def sort_by_frequency(items):
+      counts = {}
+      for x in items:
+          counts[x] = counts.get(x, 0) + 1
+      return sorted(items, key=lambda x: (-counts[x], x))
+tags:
+- category:searching
+- difficulty:medium
+- seed
+sensitivity: public

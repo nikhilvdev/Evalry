@@ -1,0 +1,24 @@
+id: group_consecutive
+language: python
+tier: 1
+prompt: Write group_consecutive(items) returning a list of [value, count] pairs, one for each run of equal neighbouring values in items, in order. An empty list gives [].
+tests: |
+  assert group_consecutive([1, 1, 2, 2, 2, 1]) == [[1, 2], [2, 3], [1, 1]]
+  assert group_consecutive([]) == []
+  assert group_consecutive(['a']) == [['a', 1]]
+  assert group_consecutive(['a', 'b', 'a']) == [['a', 1], ['b', 1], ['a', 1]]
+  assert group_consecutive([0, 0, 0]) == [[0, 3]]
+reference: |
+  def group_consecutive(items):
+      out = []
+      for x in items:
+          if out and out[-1][0] == x:
+              out[-1][1] += 1
+          else:
+              out.append([x, 1])
+      return out
+tags:
+- category:transform
+- difficulty:medium
+- seed
+sensitivity: public

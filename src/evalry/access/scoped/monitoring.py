@@ -7,6 +7,7 @@ from evalry.access.errors import Conflict, NotFound
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
 from evalry.evalops import health, monitoring
+from evalry.storage.backend import awaits_reference_validation
 
 
 class MonitoringMixin(ScopedBase):
@@ -25,11 +26,38 @@ class MonitoringMixin(ScopedBase):
             for d in self._b.list_disputes(t, project_id)
         ]
         now = now or datetime.now(UTC)
+        facts = self._dataset_facts(project_id)
         return health.compute(
             runs, {latest.suite_version: suite} if latest and suite else {}, self._b.list_calibrations(t, project_id),
             self._b.list_decisions(t, project_id), pairs, now, monitor=self.production_monitor(project_id, 30, now),
             open_incidents=len(self._open_incident_tasks(project_id)),
+            baselines=self._b.list_baselines(t, project_id), datasets=facts,
         )  # fmt: skip
+
+    def _dataset_facts(self, project_id: str) -> list[health.DatasetFacts]:
+        """One row per dataset version, from records only (no held-out item is read). Private like ``_open_incident_tasks``:
+        it reads project data without a role check, so only ``eval_health`` calls it after resolving the role.
+
+        shortcut: reads every version of the project; cap or pre-aggregate before a project has hundreds.
+        """
+        t = self._p.tenant_id
+        facts: list[health.DatasetFacts] = []
+        for dataset_id in self._b.list_datasets(t, project_id):
+            for version in self._b.list_dataset_versions(t, project_id, dataset_id):
+                record = self._b.get_dataset_record(t, project_id, dataset_id, version)
+                events = self._b.list_dataset_events(t, project_id, dataset_id, version)
+                if record is None or not events:
+                    continue
+                reports = self._b.list_check_reports(t, project_id, dataset_id, version)
+                report = reports[-1] if reports else None
+                state = events[-1].state
+                facts.append(health.DatasetFacts(
+                    dataset_id=dataset_id, version=version, state=state, since=events[-1].at,
+                    waiting_validation=bool(report and state in ("draft", "review") and awaits_reference_validation(report)),
+                    blockers=[b.split(" ", 1)[0] for b in report.blockers()] if report else [],
+                    held_out_gradable=len(record.held_out_gradable),
+                ))  # fmt: skip
+        return facts
 
     # -- production monitoring loop ----------------------------------------------------------------------------------
 

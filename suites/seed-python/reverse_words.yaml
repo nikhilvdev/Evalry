@@ -1,0 +1,18 @@
+id: reverse_words
+language: python
+tier: 1
+prompt: Write reverse_words(s) returning the words of s in reverse order, joined by single spaces. Words are separated by any amount of whitespace; leading and trailing whitespace is ignored. An empty or all-whitespace string gives ''.
+tests: |
+  assert reverse_words('a b c') == 'c b a'
+  assert reverse_words('  hello   world ') == 'world hello'
+  assert reverse_words('') == ''
+  assert reverse_words('   ') == ''
+  assert reverse_words('one') == 'one'
+reference: |
+  def reverse_words(s):
+      return ' '.join(s.split()[::-1])
+tags:
+- category:strings
+- difficulty:easy
+- seed
+sensitivity: public

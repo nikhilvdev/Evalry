@@ -1,0 +1,33 @@
+id: luhn_valid
+language: python
+tier: 1
+prompt: Write luhn_valid(s) returning True when the digits of s pass the Luhn check. Spaces are ignored; any other non-digit makes it invalid, and fewer than two digits is invalid. From the right, double every second digit, subtract 9 from any result above 9, and the total must be divisible by 10.
+tests: |
+  assert luhn_valid('4539 1488 0343 6467') is True
+  assert luhn_valid('8273 1232 7352 0569') is False
+  assert luhn_valid('0') is False
+  assert luhn_valid(' 0') is False
+  assert luhn_valid('00') is True
+  assert luhn_valid('059') is True
+  assert luhn_valid('') is False
+  assert luhn_valid('4539x488') is False
+  assert luhn_valid('79927398713') is True
+reference: |
+  def luhn_valid(s):
+      s = s.replace(' ', '')
+      if len(s) < 2 or not all('0' <= c <= '9' for c in s):
+          return False
+      total = 0
+      for i, c in enumerate(reversed(s)):
+          d = int(c)
+          if i % 2 == 1:
+              d *= 2
+              if d > 9:
+                  d -= 9
+          total += d
+      return total % 10 == 0
+tags:
+- category:validation
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,23 @@
+id: collatz_steps
+language: python
+tier: 1
+prompt: Write collatz_steps(n) returning how many steps it takes to reach 1 from the positive integer n when you halve it if it is even and otherwise multiply by 3 and add 1. collatz_steps(1) is 0.
+tests: |
+  assert collatz_steps(1) == 0
+  assert collatz_steps(2) == 1
+  assert collatz_steps(3) == 7
+  assert collatz_steps(6) == 8
+  assert collatz_steps(27) == 111
+  assert collatz_steps(16) == 4
+reference: |
+  def collatz_steps(n):
+      steps = 0
+      while n != 1:
+          n = n // 2 if n % 2 == 0 else 3 * n + 1
+          steps += 1
+      return steps
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,20 @@
+id: is_leap_year
+language: python
+tier: 1
+prompt: 'Write is_leap_year(y) returning True for a leap year in the Gregorian calendar: divisible by 4, except years divisible by 100 unless they are also divisible by 400.'
+tests: |
+  assert is_leap_year(2024) is True
+  assert is_leap_year(2023) is False
+  assert is_leap_year(1900) is False
+  assert is_leap_year(2000) is True
+  assert is_leap_year(2100) is False
+  assert is_leap_year(1600) is True
+  assert is_leap_year(4) is True
+reference: |
+  def is_leap_year(y):
+      return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+tags:
+- category:dates
+- difficulty:easy
+- seed
+sensitivity: public

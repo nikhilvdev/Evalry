@@ -3,11 +3,24 @@
 
 from collections.abc import Callable
 
-from evalry.cli.commands import admin, compare, datasets, gate, grade, judge, node, reports, snapshot, worker
+from evalry.cli.commands import (
+    admin,
+    compare,
+    datasets,
+    gate,
+    grade,
+    judge,
+    node,
+    reports,
+    snapshot,
+    suites,
+    worker,
+)
 from evalry.cli.common import Subparsers
 
 COMMANDS: list[Callable[[Subparsers], None]] = [
     grade.register,  # run, suite
+    suites.register,  # suite-push
     compare.register,  # compare
     gate.register,  # gate
     worker.register,  # worker

@@ -1,0 +1,28 @@
+id: run_length_decode
+language: python
+tier: 1
+prompt: 'Write run_length_decode(s) that reverses run-length encoding: each non-digit character is followed by a count of one or more digits, so ''a3b1c2'' becomes ''aaabcc'' and ''x12'' becomes twelve x''s. The empty string stays empty.'
+tests: |
+  assert run_length_decode('a3b1c2') == 'aaabcc'
+  assert run_length_decode('') == ''
+  assert run_length_decode('x12') == 'x' * 12
+  assert run_length_decode('a1b1') == 'ab'
+  assert run_length_decode('z0a2') == 'aa'
+reference: |
+  def run_length_decode(s):
+      out = []
+      i = 0
+      while i < len(s):
+          c = s[i]
+          i += 1
+          j = i
+          while j < len(s) and s[j].isdigit():
+              j += 1
+          out.append(c * int(s[i:j]))
+          i = j
+      return ''.join(out)
+tags:
+- category:strings
+- difficulty:medium
+- seed
+sensitivity: public

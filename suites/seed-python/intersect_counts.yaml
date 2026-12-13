@@ -1,0 +1,20 @@
+id: intersect_counts
+language: python
+tier: 1
+prompt: 'Write intersect_counts(a, b) returning the multiset intersection of two lists as an ascending list: a value appears as many times as it appears in both lists, whichever is fewer.'
+tests: |
+  assert intersect_counts([1, 2, 2, 1], [2, 2]) == [2, 2]
+  assert intersect_counts([4, 9, 5], [9, 4, 9, 8, 4]) == [4, 9]
+  assert intersect_counts([], [1]) == []
+  assert intersect_counts([1, 2], [3, 4]) == []
+  assert intersect_counts([1, 1, 1], [1, 1]) == [1, 1]
+reference: |
+  def intersect_counts(a, b):
+      from collections import Counter
+      c = Counter(a) & Counter(b)
+      return sorted(c.elements())
+tags:
+- category:lists
+- difficulty:medium
+- seed
+sensitivity: public

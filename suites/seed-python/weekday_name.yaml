@@ -1,0 +1,20 @@
+id: weekday_name
+language: python
+tier: 1
+prompt: Write weekday_name(year, month, day) returning the English name of the weekday of a valid Gregorian date, such as 'Monday'.
+tests: |
+  assert weekday_name(2024, 1, 1) == 'Monday'
+  assert weekday_name(2000, 2, 29) == 'Tuesday'
+  assert weekday_name(1999, 12, 31) == 'Friday'
+  assert weekday_name(2026, 12, 12) == 'Saturday'
+  assert weekday_name(1970, 1, 1) == 'Thursday'
+  assert weekday_name(2023, 7, 4) == 'Tuesday'
+reference: |
+  def weekday_name(year, month, day):
+      import datetime
+      return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][datetime.date(year, month, day).weekday()]
+tags:
+- category:dates
+- difficulty:medium
+- seed
+sensitivity: public

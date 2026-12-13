@@ -1,0 +1,26 @@
+id: max_subarray
+language: python
+tier: 1
+prompt: Write max_subarray(nums) returning the largest sum of any non-empty run of consecutive items in nums. For an empty list return 0.
+tests: |
+  assert max_subarray([-2, 1, -3, 4, -1, 2, 1, -5, 4]) == 6
+  assert max_subarray([1]) == 1
+  assert max_subarray([-3, -1, -2]) == -1
+  assert max_subarray([5, 4, -1, 7, 8]) == 23
+  assert max_subarray([]) == 0
+  assert max_subarray([0, 0, 0]) == 0
+  assert max_subarray([-1, 2]) == 2
+reference: |
+  def max_subarray(nums):
+      if not nums:
+          return 0
+      best = cur = nums[0]
+      for x in nums[1:]:
+          cur = max(x, cur + x)
+          best = max(best, cur)
+      return best
+tags:
+- category:lists
+- difficulty:hard
+- seed
+sensitivity: public
