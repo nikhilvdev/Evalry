@@ -2,6 +2,14 @@
 ## Unreleased
 
 ### Fixed
+- Intermittent grading failures under load. The rpc runner started the solution's clock when it launched the two `docker run`
+  clients, so a slow container start (seen as 2 in 1,070 runs with 8 parallel workers, and the first job on a cold node) used up
+  the solution's whole budget: a trivial task "timed out", scored 0 and, in a hard gate, blocked a release. Each driver now
+  announces itself on stderr as its first act, the budget starts when both containers are running, and a start that does not
+  happen within 60 seconds is reported as a Docker failure (exit 125), not as a timeout. Docker's own exit codes (125 to 127) now
+  raise `SandboxFailure` in the grader instead of being scored 0, so the job is retried and, if Docker stays down, fails visibly;
+  the failure is never cached. A start slower than 5 seconds is logged. Still scored as before: a wrong answer, a solution that
+  runs too long once started, and a kill for memory. Not covered: the in-process (advisory) runner keeps its old timing.
 - The eval gate failed intermittently on a cold sandbox. `docker run` pulls a missing image itself, so on a fresh runner or worker
   node the pull happened inside the 10-second grading timeout: the first task timed out, scored 0, and the hard gate blocked a pull
   request over a task that was never graded (seen on pull requests and on pushes to main, with the code unchanged). The sandbox now

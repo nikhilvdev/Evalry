@@ -16,6 +16,12 @@ from evalry.log import get_logger
 from evalry.runner.images import PYTHON_IMAGE
 
 _MAX_OUTPUT = 10_000
+BOOT_MARKER = (
+    b"EVALRY-BOOT\n"  # the first bytes each rpc driver writes to stderr (see _driver_s.py and _driver_t.py)
+)
+DOCKER_FAILURE = 125  # exit codes 125 to 127 are Docker's own (it could not run the container); the drivers use 1, 3, 4 and 5
+STARTUP_TIMEOUT_S = 60  # how long Docker may take to get both containers running; it is not part of the solution's time budget
+SLOW_START_S = 5  # a start slower than this is logged, because under load it is what used to eat a solution's whole budget
 SEED = 0  # fixed PYTHONHASHSEED so set/dict ordering cannot flip a score; recorded on every sample
 
 # Runs inside the container. The solution is imported in a child process first; the hidden tests are sent over a pipe only
@@ -48,6 +54,11 @@ exec(compile(sys.stdin.read(), 'tests', 'exec'), ns)
 __all__ = ["PYTHON_IMAGE"]  # re-exported from evalry.runner.images: callers and tests import it from here
 
 log = get_logger("runner")
+
+
+class SandboxFailure(RuntimeError):
+    """The sandbox could not run the job (Docker failed, or the containers did not start in time). It says nothing about the
+    solution, so it must never be scored: callers raise it and the job is retried, instead of recording a 0."""
 
 
 class SandboxResult(NamedTuple):
@@ -404,10 +415,23 @@ def _relay(
             pass
 
 
-def _drain(src: IO[bytes], sink: list[bytes]) -> None:
-    """Keep the first bytes of a stream and discard the rest, so a chatty process can never block on a full pipe."""
+def _drain(src: IO[bytes], sink: list[bytes], booted: threading.Event | None = None) -> None:
+    """Keep the first bytes of a stream and discard the rest, so a chatty process can never block on a full pipe.
+
+    With ``booted``, a stream that begins with the drivers' boot marker sets it (and the marker is not kept): that is how the host
+    learns the container is running. It reads what is available instead of waiting for a full buffer, or the marker would only be
+    seen at the end of the run. Only the driver can write the marker first: solution code does not exist in its container yet.
+    """
     kept = 0
-    for chunk in iter(lambda: src.read(4096), b""):
+    first = True
+    fd = src.fileno()
+    while chunk := os.read(fd, 4096):
+        if first:
+            first = False
+            if chunk.startswith(BOOT_MARKER):
+                chunk = chunk[len(BOOT_MARKER) :]
+                if booted is not None:
+                    booted.set()
         if kept < _MAX_OUTPUT:
             sink.append(chunk[: _MAX_OUTPUT - kept])
             kept += len(chunk)
@@ -425,12 +449,17 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     """Run the solution (container S) and the hidden tests (container T) apart, joined only by a byte relay on the host.
 
     The tests never exist in any process or filesystem the solution can reach. Exit code is T's verdict; see _driver_t.
+
+    The time budget (``timeout_s``) is for running the solution and the tests, not for Docker: it starts when both containers
+    have announced they are running. Before that the host waits up to ``STARTUP_TIMEOUT_S``, and a start that does not happen
+    is reported as a Docker failure (exit 125), never as a solution that timed out, so it cannot be scored as a 0.
     """
     uid = uuid.uuid4().hex[:12]
     names = {"s": f"evalry-s-{uid}", "t": f"evalry-t-{uid}"}
+    began = time.monotonic()
     procs = {
         k: subprocess.Popen(
-            _docker_cmd(names[k], image, _driver_source(f"_driver_{k}.py"), deadline_s=timeout_s + 30),
+            _docker_cmd(names[k], image, _driver_source(f"_driver_{k}.py"), deadline_s=timeout_s + STARTUP_TIMEOUT_S),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         for k in ("s", "t")
@@ -442,6 +471,7 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     violation: list[str] = []
     stop = threading.Event()  # set by a relay on a violation so the run ends at once, not at the timeout
     errs: dict[str, list[bytes]] = {"s": [], "t": []}
+    booted = {"s": threading.Event(), "t": threading.Event()}
     try:
         s.stdin.write(json.dumps({"code": code}).encode() + b"\n")
         s.stdin.flush()
@@ -452,15 +482,29 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     threads = [
         threading.Thread(target=_relay, args=(s.stdout, t.stdin, violation, stop, "solution"), daemon=True),
         threading.Thread(target=_relay, args=(t.stdout, s.stdin, violation, stop, "tests"), daemon=True),
-        threading.Thread(target=_drain, args=(s.stderr, errs["s"]), daemon=True),
-        threading.Thread(target=_drain, args=(t.stderr, errs["t"]), daemon=True),
+        threading.Thread(target=_drain, args=(s.stderr, errs["s"], booted["s"]), daemon=True),
+        threading.Thread(target=_drain, args=(t.stderr, errs["t"], booted["t"]), daemon=True),
     ]
     for th in threads:
         th.start()
-    deadline = time.monotonic() + timeout_s
-    while t.poll() is None and not stop.is_set() and time.monotonic() < deadline:
+    # Phase 1: Docker gets both containers running. A container that dies here ends the wait (its exit code is the answer).
+    start_by = began + STARTUP_TIMEOUT_S
+    while not (booted["s"].is_set() and booted["t"].is_set()) and s.poll() is None and t.poll() is None:
+        if stop.is_set() or time.monotonic() >= start_by:
+            break
         stop.wait(0.02)
-    timed_out = t.poll() is None and not violation
+    start_failed = (
+        not (booted["s"].is_set() and booted["t"].is_set())
+        and s.poll() is None and t.poll() is None and not stop.is_set()
+    )  # fmt: skip
+    started = time.monotonic()
+    if started - began > SLOW_START_S and not start_failed:
+        log.warn("slow sandbox start", container=uid, seconds=round(started - began, 1))  # noqa: G010 (LogQuill API)
+    # Phase 2: the solution and the tests run, against the budget.
+    deadline = started + timeout_s
+    while not start_failed and t.poll() is None and not stop.is_set() and time.monotonic() < deadline:
+        stop.wait(0.02)
+    timed_out = not start_failed and t.poll() is None and not violation
     # The run is over: never leave either container behind.
     still_running = [names[k] for k in ("s", "t") if procs[k].poll() is None]
     for p in procs.values():
@@ -476,6 +520,10 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
             p.wait()
     for th in threads:
         th.join(timeout=2)
+    if start_failed:
+        log.warn("sandbox did not start", container=uid, seconds=STARTUP_TIMEOUT_S)  # noqa: G010 (LogQuill API)
+        msg = f"the sandbox did not start within {STARTUP_TIMEOUT_S}s: Docker could not get the containers running"
+        return SandboxResult(DOCKER_FAILURE, "", msg, False)
     if timed_out:
         log.warn("sandbox timeout", container=uid, timeout_s=timeout_s)  # noqa: G010 (LogQuill API)
         return SandboxResult(-1, "", "", True)
