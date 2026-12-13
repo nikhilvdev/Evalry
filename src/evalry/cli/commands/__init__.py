@@ -6,6 +6,7 @@ from collections.abc import Callable
 from evalry.cli.commands import (
     admin,
     compare,
+    dataset_authoring,
     datasets,
     gate,
     grade,
@@ -24,6 +25,7 @@ COMMANDS: list[Callable[[Subparsers], None]] = [
     compare.register,  # compare
     gate.register,  # gate
     worker.register,  # worker
+    dataset_authoring.register,  # dataset-from-tasks, dataset-check, dataset-push, dataset-move
     datasets.register,  # dataset-validate
     node.register,  # node-check, reap
     snapshot.register,  # snapshot

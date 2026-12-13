@@ -30,16 +30,18 @@ def get_json[T: BaseModel](api: str, path: str, model: type[T]) -> T:
         raise ApiError(str(e)) from e
 
 
-def put_json[T: BaseModel](api: str, path: str, body: BaseModel, model: type[T]) -> tuple[int, T]:
-    """PUT ``body`` as JSON to ``path`` and return the HTTP status (201 new, 200 the same content again) with the parsed answer.
-    The token comes from the environment, never a flag, and https is required except for localhost."""
+def send_json[T: BaseModel](
+    method: str, api: str, path: str, body: BaseModel, model: type[T]
+) -> tuple[int, T]:
+    """Send ``body`` as JSON with PUT or POST and return the HTTP status with the parsed answer (for an idempotent PUT: 201 new,
+    200 the same content again). The token comes from the environment, never a flag, and https is required except for localhost."""
     token = os.environ.get("EVALRY_TOKEN", "")
     if not token:
         raise ApiError("set EVALRY_TOKEN to an access token for the API.")
     try:
         require_https(api)
         req = urllib.request.Request(
-            f"{api.rstrip('/')}{path}", data=body.model_dump_json().encode(), method="PUT",
+            f"{api.rstrip('/')}{path}", data=body.model_dump_json().encode(), method=method,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         )  # fmt: skip
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -48,3 +50,11 @@ def put_json[T: BaseModel](api: str, path: str, body: BaseModel, model: type[T])
         raise ApiError(f"the API returned {e.code}: {e.read().decode(errors='replace')[:300]}") from e
     except (OSError, ValueError) as e:
         raise ApiError(str(e)) from e
+
+
+def put_json[T: BaseModel](api: str, path: str, body: BaseModel, model: type[T]) -> tuple[int, T]:
+    return send_json("PUT", api, path, body, model)
+
+
+def post_json[T: BaseModel](api: str, path: str, body: BaseModel, model: type[T]) -> tuple[int, T]:
+    return send_json("POST", api, path, body, model)
