@@ -1,0 +1,23 @@
+id: all_subsets
+language: python
+tier: 1
+prompt: Write all_subsets(nums) taking a list of distinct integers and returning every subset as an ascending list. Order the subsets by length first, then lexicographically. The empty subset comes first.
+tests: |
+  assert all_subsets([]) == [[]]
+  assert all_subsets([1]) == [[], [1]]
+  assert all_subsets([1, 2]) == [[], [1], [2], [1, 2]]
+  assert all_subsets([3, 1, 2]) == [[], [1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]]
+  assert len(all_subsets(list(range(6)))) == 64
+reference: |
+  def all_subsets(nums):
+      from itertools import combinations
+      s = sorted(nums)
+      out = []
+      for k in range(len(s) + 1):
+          out.extend([list(c) for c in combinations(s, k)])
+      return out
+tags:
+- category:recursion
+- difficulty:medium
+- seed
+sensitivity: public

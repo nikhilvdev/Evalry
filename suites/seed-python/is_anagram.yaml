@@ -1,0 +1,20 @@
+id: is_anagram
+language: python
+tier: 1
+prompt: Write is_anagram(a, b) returning True when a and b contain exactly the same letters the same number of times, ignoring case and spaces.
+tests: |
+  assert is_anagram('listen', 'silent') is True
+  assert is_anagram('Dormitory', 'dirty room') is True
+  assert is_anagram('abc', 'abd') is False
+  assert is_anagram('aab', 'ab') is False
+  assert is_anagram('', '') is True
+  assert is_anagram('a b', 'ba') is True
+reference: |
+  def is_anagram(a, b):
+      f = lambda s: sorted(s.replace(' ', '').lower())
+      return f(a) == f(b)
+tags:
+- category:strings
+- difficulty:easy
+- seed
+sensitivity: public

@@ -1,0 +1,23 @@
+id: first_repeated
+language: python
+tier: 1
+prompt: Write first_repeated(items) returning the first item whose second occurrence comes earliest, scanning left to right (the first value that has already been seen). Return None if no value repeats.
+tests: |
+  assert first_repeated([1, 2, 3, 2, 1]) == 2
+  assert first_repeated([1, 2, 3]) is None
+  assert first_repeated([]) is None
+  assert first_repeated(['a', 'b', 'b', 'a']) == 'b'
+  assert first_repeated([5, 5]) == 5
+reference: |
+  def first_repeated(items):
+      seen = set()
+      for x in items:
+          if x in seen:
+              return x
+          seen.add(x)
+      return None
+tags:
+- category:dicts
+- difficulty:easy
+- seed
+sensitivity: public

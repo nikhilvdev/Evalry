@@ -1,0 +1,22 @@
+id: fibonacci
+language: python
+tier: 1
+prompt: Write fibonacci(n) returning the n-th Fibonacci number with fibonacci(0) == 0 and fibonacci(1) == 1. n is between 0 and 90.
+tests: |
+  assert fibonacci(0) == 0
+  assert fibonacci(1) == 1
+  assert fibonacci(2) == 1
+  assert fibonacci(10) == 55
+  assert fibonacci(50) == 12586269025
+  assert fibonacci(90) == 2880067194370816120
+reference: |
+  def fibonacci(n):
+      a, b = 0, 1
+      for _ in range(n):
+          a, b = b, a + b
+      return a
+tags:
+- category:math
+- difficulty:easy
+- seed
+sensitivity: public

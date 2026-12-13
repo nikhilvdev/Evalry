@@ -102,7 +102,7 @@ def test_coverage_counts_and_flags_thin_tags_and_small_suites() -> None:
     h = compute(runs=[run("a", [sample("t0", 1.0)])], suites={"s1": tasks})
     assert h.coverage.by_language == {"python": 6} and h.coverage.by_tag == {"io": 5, "rare": 1}
     assert h.coverage.thin_tags == ["rare"] and not h.coverage.regression_gate_ready
-    assert areas(h, "info") == ["coverage", "coverage"]
+    assert [a for a in areas(h, "info") if a == "coverage"] == ["coverage", "coverage"]
 
 
 def test_judge_health_flags_failing_stale_expired_and_dropping_calibrations() -> None:

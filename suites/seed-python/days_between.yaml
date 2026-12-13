@@ -1,0 +1,20 @@
+id: days_between
+language: python
+tier: 1
+prompt: Write days_between(a, b) taking two ISO date strings 'YYYY-MM-DD' and returning how many days b is after a (negative if b is earlier).
+tests: |
+  assert days_between('2024-01-01', '2024-01-02') == 1
+  assert days_between('2024-01-02', '2024-01-01') == -1
+  assert days_between('2024-01-01', '2024-01-01') == 0
+  assert days_between('2023-01-01', '2024-01-01') == 365
+  assert days_between('2024-01-01', '2025-01-01') == 366
+  assert days_between('2000-02-28', '2000-03-01') == 2
+reference: |
+  def days_between(a, b):
+      import datetime
+      return (datetime.date.fromisoformat(b) - datetime.date.fromisoformat(a)).days
+tags:
+- category:dates
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,24 @@
+id: flatten
+language: python
+tier: 1
+prompt: Write flatten(nested) that takes a list whose items are integers or further lists of the same kind, to any depth, and returns one flat list of the integers in left-to-right order.
+tests: |
+  assert flatten([1, [2, [3, [4]], 5]]) == [1, 2, 3, 4, 5]
+  assert flatten([]) == []
+  assert flatten([[], [[]]]) == []
+  assert flatten([1, 2, 3]) == [1, 2, 3]
+  assert flatten([[[[7]]]]) == [7]
+reference: |
+  def flatten(nested):
+      out = []
+      for x in nested:
+          if isinstance(x, list):
+              out.extend(flatten(x))
+          else:
+              out.append(x)
+      return out
+tags:
+- category:lists
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,22 @@
+id: rotate_left
+language: python
+tier: 1
+prompt: Write rotate_left(lst, k) returning a new list rotated left by k positions. k may be larger than the length, zero, or negative (a negative k rotates right). An empty list gives [].
+tests: |
+  assert rotate_left([1, 2, 3, 4, 5], 2) == [3, 4, 5, 1, 2]
+  assert rotate_left([1, 2, 3], 0) == [1, 2, 3]
+  assert rotate_left([1, 2, 3], 3) == [1, 2, 3]
+  assert rotate_left([1, 2, 3], 4) == [2, 3, 1]
+  assert rotate_left([1, 2, 3], -1) == [3, 1, 2]
+  assert rotate_left([], 5) == []
+reference: |
+  def rotate_left(lst, k):
+      if not lst:
+          return []
+      k %= len(lst)
+      return lst[k:] + lst[:k]
+tags:
+- category:lists
+- difficulty:medium
+- seed
+sensitivity: public

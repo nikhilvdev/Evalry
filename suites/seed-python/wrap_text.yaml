@@ -1,0 +1,32 @@
+id: wrap_text
+language: python
+tier: 1
+prompt: Write wrap_text(s, width) that splits s into words on whitespace and packs them greedily into lines of at most width characters, with single spaces between words on a line. Return the list of lines. A word longer than width goes alone on its own line. No words gives [].
+tests: |
+  assert wrap_text('the quick brown fox', 10) == ['the quick', 'brown fox']
+  assert wrap_text('', 5) == []
+  assert wrap_text('   ', 5) == []
+  assert wrap_text('a b c d', 3) == ['a b', 'c d']
+  assert wrap_text('extraordinary day', 5) == ['extraordinary', 'day']
+  assert wrap_text('aa bb cc', 5) == ['aa bb', 'cc']
+  assert wrap_text('one', 100) == ['one']
+reference: |
+  def wrap_text(s, width):
+      lines = []
+      cur = ''
+      for w in s.split():
+          if not cur:
+              cur = w
+          elif len(cur) + 1 + len(w) <= width:
+              cur += ' ' + w
+          else:
+              lines.append(cur)
+              cur = w
+      if cur:
+          lines.append(cur)
+      return lines
+tags:
+- category:strings
+- difficulty:hard
+- seed
+sensitivity: public

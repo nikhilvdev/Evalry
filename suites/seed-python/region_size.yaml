@@ -1,0 +1,31 @@
+id: region_size
+language: python
+tier: 1
+prompt: 'Write region_size(grid, r, c) returning how many cells belong to the region containing cell (r, c): all cells with the same value reachable from it by steps up, down, left or right through cells of that value. grid is a non-empty rectangle and (r, c) is inside it.'
+tests: |
+  assert region_size([[1, 1, 0], [0, 1, 0], [0, 0, 1]], 0, 0) == 3
+  assert region_size([[1, 1, 0], [0, 1, 0], [0, 0, 1]], 0, 2) == 2
+  assert region_size([[1, 1, 0], [0, 1, 0], [0, 0, 1]], 1, 0) == 3
+  assert region_size([[1, 1, 0], [0, 1, 0], [0, 0, 1]], 2, 2) == 1
+  assert region_size([[5]], 0, 0) == 1
+  assert region_size([[1, 1], [1, 1]], 1, 1) == 4
+  assert region_size([[1, 0, 1], [0, 1, 0], [1, 0, 1]], 1, 1) == 1
+  assert region_size([['a', 'a'], ['b', 'a']], 0, 0) == 3
+reference: |
+  def region_size(grid, r, c):
+      want = grid[r][c]
+      seen = {(r, c)}
+      stack = [(r, c)]
+      while stack:
+          i, j = stack.pop()
+          for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+              a, b = i + di, j + dj
+              if 0 <= a < len(grid) and 0 <= b < len(grid[0]) and (a, b) not in seen and grid[a][b] == want:
+                  seen.add((a, b))
+                  stack.append((a, b))
+      return len(seen)
+tags:
+- category:matrix
+- difficulty:hard
+- seed
+sensitivity: public

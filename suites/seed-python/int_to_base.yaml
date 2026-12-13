@@ -1,0 +1,29 @@
+id: int_to_base
+language: python
+tier: 1
+prompt: Write int_to_base(n, base) returning the integer n written in the given base (2 to 36) using digits 0-9 then lower-case a-z. Zero is '0'. A negative n gets a leading '-'.
+tests: |
+  assert int_to_base(10, 2) == '1010'
+  assert int_to_base(255, 16) == 'ff'
+  assert int_to_base(0, 7) == '0'
+  assert int_to_base(-5, 2) == '-101'
+  assert int_to_base(35, 36) == 'z'
+  assert int_to_base(36, 36) == '10'
+  assert int_to_base(100, 10) == '100'
+reference: |
+  def int_to_base(n, base):
+      if n == 0:
+          return '0'
+      digits = '0123456789abcdefghijklmnopqrstuvwxyz'
+      neg = n < 0
+      n = abs(n)
+      out = ''
+      while n:
+          out = digits[n % base] + out
+          n //= base
+      return '-' + out if neg else out
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

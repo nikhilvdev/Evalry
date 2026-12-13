@@ -1,0 +1,24 @@
+id: dedupe_chars
+language: python
+tier: 1
+prompt: Write dedupe_chars(s) returning s with every repeated character removed, keeping only the first occurrence of each character and the original order.
+tests: |
+  assert dedupe_chars('banana') == 'ban'
+  assert dedupe_chars('') == ''
+  assert dedupe_chars('abc') == 'abc'
+  assert dedupe_chars('aAaA') == 'aA'
+  assert dedupe_chars('112233') == '123'
+reference: |
+  def dedupe_chars(s):
+      seen = set()
+      out = []
+      for c in s:
+          if c not in seen:
+              seen.add(c)
+              out.append(c)
+      return ''.join(out)
+tags:
+- category:strings
+- difficulty:easy
+- seed
+sensitivity: public

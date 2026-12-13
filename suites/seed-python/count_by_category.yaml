@@ -1,0 +1,21 @@
+id: count_by_category
+language: python
+tier: 1
+prompt: Write count_by_category(pairs) taking a list of [key, category] pairs and returning a dict that maps each key to a dict of how many times it was seen with each category.
+tests: |
+  assert count_by_category([['a', 'x'], ['a', 'y'], ['a', 'x'], ['b', 'x']]) == {'a': {'x': 2, 'y': 1}, 'b': {'x': 1}}
+  assert count_by_category([]) == {}
+  assert count_by_category([['k', 'c']]) == {'k': {'c': 1}}
+  assert count_by_category([['k', 'c'], ['k', 'c'], ['k', 'c']]) == {'k': {'c': 3}}
+reference: |
+  def count_by_category(pairs):
+      out = {}
+      for key, cat in pairs:
+          inner = out.setdefault(key, {})
+          inner[cat] = inner.get(cat, 0) + 1
+      return out
+tags:
+- category:transform
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,27 @@
+id: first_index_sorted
+language: python
+tier: 1
+prompt: Write first_index_sorted(nums, target) taking an ascending list and returning the lowest index at which target occurs, or -1 if it does not. It should take O(log n) steps.
+tests: |
+  assert first_index_sorted([1, 2, 2, 2, 3], 2) == 1
+  assert first_index_sorted([1, 2, 3], 4) == -1
+  assert first_index_sorted([], 1) == -1
+  assert first_index_sorted([5], 5) == 0
+  assert first_index_sorted([1, 1, 1, 1], 1) == 0
+  assert first_index_sorted([1, 3, 5], 2) == -1
+  assert first_index_sorted(list(range(1000)), 999) == 999
+reference: |
+  def first_index_sorted(nums, target):
+      lo, hi = 0, len(nums)
+      while lo < hi:
+          mid = (lo + hi) // 2
+          if nums[mid] < target:
+              lo = mid + 1
+          else:
+              hi = mid
+      return lo if lo < len(nums) and nums[lo] == target else -1
+tags:
+- category:searching
+- difficulty:medium
+- seed
+sensitivity: public

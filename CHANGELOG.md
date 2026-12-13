@@ -34,6 +34,21 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- A starter suite, `suites/seed-python`: 107 synthetic tier-1 Python tasks in 12 areas and three difficulties, each with hidden tests
+  and a reference solution, enough for a regression gate (which needs 100). Checked without Docker (every reference passes, a
+  do-nothing stub fails, prompts name their functions and never paste a test) and in the real `rpc` sandbox. An opt-in end-to-end
+  test (`EVALRY_SEED_FULL=1`) runs a baseline and three candidates through the API, workers, sandbox and regression gate on it: the
+  same-quality run passes, a 2-of-107 regression is noise, a 30-of-107 regression blocks. `evalry suite-push` validates a directory
+  of task files and stores it as an immutable suite version through the API. The suite is public and synthetic, so it is for
+  exercising the platform and spotting regressions, not for ranking models. One end-to-end run in six showed a reference scoring
+  below 1.0 once and was not reproduced; the test now names the sample and its evidence if it recurs.
+- Eval health covers what phase 3 added (`GET /eval-health`, `evalry health`, the HTML dashboard). New sections: **baselines**
+  (approved, age, whether the latest suite has one), **regression gates** (recent decisions with their interval, slice warnings),
+  **datasets** (versions by state, those waiting on the sandbox validation or stopped by a check) and **held-out coverage** (gradable
+  tasks against what the latest run graded, and decisions by gates that required it). New issues: a suite with no approved baseline
+  (a warning once it has 100 tasks, info before), a baseline over 60 days old, the latest regression gate blocking, versions waiting
+  over a day for validation, no approved dataset, and a run that left held-out tasks ungraded. The new fields have defaults, so a
+  client built before them still reads a response. Not done: trends over time and per-task views.
 - Baselines and the regression gate (migration 0019, `evalry.gates.baseline`, `evalry.gates.regression`; plan §6, §8). A baseline
   is an approved, immutable pointer to a stored run with approver, date and environment (`PUT /baselines/{id}`, approver role); only
   a run the platform graded itself qualifies (new `RunRecord.platform_graded`, set when the API assembles a queued run and forced

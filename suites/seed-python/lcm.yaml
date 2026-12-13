@@ -1,0 +1,24 @@
+id: lcm
+language: python
+tier: 1
+prompt: Write lcm(a, b) returning the least common multiple of two non-negative integers. If either is 0 the result is 0.
+tests: |
+  assert lcm(4, 6) == 12
+  assert lcm(7, 5) == 35
+  assert lcm(0, 5) == 0
+  assert lcm(5, 0) == 0
+  assert lcm(9, 9) == 9
+  assert lcm(21, 6) == 42
+reference: |
+  def lcm(a, b):
+      if a == 0 or b == 0:
+          return 0
+      x, y = a, b
+      while y:
+          x, y = y, x % y
+      return a // x * b
+tags:
+- category:math
+- difficulty:easy
+- seed
+sensitivity: public

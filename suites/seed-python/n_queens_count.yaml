@@ -1,0 +1,29 @@
+id: n_queens_count
+language: python
+tier: 1
+prompt: Write n_queens_count(n) returning the number of ways to place n chess queens on an n-by-n board so that none attacks another. n is between 1 and 8.
+tests: |
+  assert n_queens_count(1) == 1
+  assert n_queens_count(2) == 0
+  assert n_queens_count(3) == 0
+  assert n_queens_count(4) == 2
+  assert n_queens_count(5) == 10
+  assert n_queens_count(6) == 4
+  assert n_queens_count(8) == 92
+reference: |
+  def n_queens_count(n):
+      def place(row, cols, d1, d2):
+          if row == n:
+              return 1
+          total = 0
+          for c in range(n):
+              if c in cols or row - c in d1 or row + c in d2:
+                  continue
+              total += place(row + 1, cols | {c}, d1 | {row - c}, d2 | {row + c})
+          return total
+      return place(0, frozenset(), frozenset(), frozenset())
+tags:
+- category:recursion
+- difficulty:hard
+- seed
+sensitivity: public

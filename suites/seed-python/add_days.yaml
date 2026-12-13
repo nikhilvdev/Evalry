@@ -1,0 +1,21 @@
+id: add_days
+language: python
+tier: 1
+prompt: Write add_days(date, n) taking an ISO date string 'YYYY-MM-DD' and an integer n (which may be negative) and returning the ISO date string n days later.
+tests: |
+  assert add_days('2024-01-31', 1) == '2024-02-01'
+  assert add_days('2024-02-28', 1) == '2024-02-29'
+  assert add_days('2023-02-28', 1) == '2023-03-01'
+  assert add_days('2024-01-01', -1) == '2023-12-31'
+  assert add_days('2024-03-10', 0) == '2024-03-10'
+  assert add_days('2023-12-25', 10) == '2024-01-04'
+  assert add_days('2000-01-01', 366) == '2001-01-01'
+reference: |
+  def add_days(date, n):
+      import datetime
+      return (datetime.date.fromisoformat(date) + datetime.timedelta(days=n)).isoformat()
+tags:
+- category:dates
+- difficulty:medium
+- seed
+sensitivity: public

@@ -1,0 +1,28 @@
+id: safe_int
+language: python
+tier: 1
+prompt: Write safe_int(s, default) returning the integer written in s, or default if s is not a valid base-10 integer. Allow surrounding whitespace and one leading '+' or '-'. Reject empty text, decimals, underscores and any other characters.
+tests: |
+  assert safe_int('42', None) == 42
+  assert safe_int('  -7 ', None) == -7
+  assert safe_int('+3', None) == 3
+  assert safe_int('', -1) == -1
+  assert safe_int('   ', -1) == -1
+  assert safe_int('3.5', 0) == 0
+  assert safe_int('1_000', 0) == 0
+  assert safe_int('abc', 9) == 9
+  assert safe_int('--1', 9) == 9
+  assert safe_int('-', 9) == 9
+  assert safe_int('007', None) == 7
+reference: |
+  def safe_int(s, default):
+      t = s.strip()
+      body = t[1:] if t[:1] in ('+', '-') else t
+      if not body or not all('0' <= c <= '9' for c in body):
+          return default
+      return int(t)
+tags:
+- category:validation
+- difficulty:medium
+- seed
+sensitivity: public

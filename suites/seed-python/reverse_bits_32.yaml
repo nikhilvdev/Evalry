@@ -1,0 +1,19 @@
+id: reverse_bits_32
+language: python
+tier: 1
+prompt: Write reverse_bits_32(n) taking an unsigned 32-bit integer (0 to 2**32 - 1) and returning the integer you get by reversing the order of its 32 bits.
+tests: |
+  assert reverse_bits_32(0) == 0
+  assert reverse_bits_32(1) == 2 ** 31
+  assert reverse_bits_32(2 ** 31) == 1
+  assert reverse_bits_32(43261596) == 964176192
+  assert reverse_bits_32(2 ** 32 - 1) == 2 ** 32 - 1
+  assert reverse_bits_32(2) == 2 ** 30
+reference: |
+  def reverse_bits_32(n):
+      return int(format(n, '032b')[::-1], 2)
+tags:
+- category:bits
+- difficulty:hard
+- seed
+sensitivity: public

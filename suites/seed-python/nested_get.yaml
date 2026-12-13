@@ -1,0 +1,24 @@
+id: nested_get
+language: python
+tier: 1
+prompt: Write nested_get(d, path, default) returning the value found by following the list of keys in path through nested dicts, or default if any key is missing or an intermediate value is not a dict. An empty path returns d itself.
+tests: |
+  assert nested_get({'a': {'b': {'c': 1}}}, ['a', 'b', 'c'], None) == 1
+  assert nested_get({'a': 1}, ['a', 'b'], 'x') == 'x'
+  assert nested_get({'a': 1}, ['z'], 0) == 0
+  assert nested_get({'a': 1}, [], 'no') == {'a': 1}
+  assert nested_get({}, ['a'], 'd') == 'd'
+  assert nested_get({'a': {'b': None}}, ['a', 'b'], 'd') is None
+reference: |
+  def nested_get(d, path, default):
+      cur = d
+      for k in path:
+          if not isinstance(cur, dict) or k not in cur:
+              return default
+          cur = cur[k]
+      return cur
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

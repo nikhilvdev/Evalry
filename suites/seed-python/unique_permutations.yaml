@@ -1,0 +1,20 @@
+id: unique_permutations
+language: python
+tier: 1
+prompt: Write unique_permutations(s) returning every distinct rearrangement of the characters of s as a list of strings in ascending order. The empty string has one permutation, ''.
+tests: |
+  assert unique_permutations('') == ['']
+  assert unique_permutations('a') == ['a']
+  assert unique_permutations('ab') == ['ab', 'ba']
+  assert unique_permutations('aab') == ['aab', 'aba', 'baa']
+  assert unique_permutations('abc') == ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']
+  assert len(unique_permutations('aabb')) == 6
+reference: |
+  def unique_permutations(s):
+      from itertools import permutations
+      return sorted(set(''.join(p) for p in permutations(s)))
+tags:
+- category:recursion
+- difficulty:hard
+- seed
+sensitivity: public

@@ -1,0 +1,26 @@
+id: edit_distance
+language: python
+tier: 1
+prompt: 'Write edit_distance(a, b) returning the Levenshtein distance: the fewest single-character insertions, deletions and substitutions that turn a into b.'
+tests: |
+  assert edit_distance('kitten', 'sitting') == 3
+  assert edit_distance('', '') == 0
+  assert edit_distance('abc', '') == 3
+  assert edit_distance('', 'abc') == 3
+  assert edit_distance('flaw', 'lawn') == 2
+  assert edit_distance('same', 'same') == 0
+  assert edit_distance('intention', 'execution') == 5
+reference: |
+  def edit_distance(a, b):
+      prev = list(range(len(b) + 1))
+      for i, x in enumerate(a, 1):
+          cur = [i]
+          for j, y in enumerate(b, 1):
+              cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+          prev = cur
+      return prev[-1]
+tags:
+- category:recursion
+- difficulty:hard
+- seed
+sensitivity: public

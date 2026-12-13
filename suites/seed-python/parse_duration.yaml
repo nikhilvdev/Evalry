@@ -1,0 +1,21 @@
+id: parse_duration
+language: python
+tier: 1
+prompt: Write parse_duration(s) turning text such as '1h 30m 5s' into a total number of seconds. Units are h, m and s, each optional, in that order, separated by single spaces. '0s' and the empty string both give 0.
+tests: |
+  assert parse_duration('1h 30m 5s') == 5405
+  assert parse_duration('90s') == 90
+  assert parse_duration('2h') == 7200
+  assert parse_duration('0s') == 0
+  assert parse_duration('') == 0
+  assert parse_duration('1h 1m 1s') == 3661
+  assert parse_duration('45m') == 2700
+reference: |
+  def parse_duration(s):
+      mult = {'h': 3600, 'm': 60, 's': 1}
+      return sum(int(tok[:-1]) * mult[tok[-1]] for tok in s.split())
+tags:
+- category:parsing
+- difficulty:medium
+- seed
+sensitivity: public

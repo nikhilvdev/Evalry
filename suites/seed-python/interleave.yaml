@@ -1,0 +1,25 @@
+id: interleave
+language: python
+tier: 1
+prompt: Write interleave(a, b) returning one list that alternates items from a and b, starting with a. When one list runs out, append the rest of the other.
+tests: |
+  assert interleave([1, 2, 3], [10, 20, 30]) == [1, 10, 2, 20, 3, 30]
+  assert interleave([1, 2, 3], [9]) == [1, 9, 2, 3]
+  assert interleave([], [1, 2]) == [1, 2]
+  assert interleave([1], []) == [1]
+  assert interleave([], []) == []
+  assert interleave(['a'], ['b']) == ['a', 'b']
+reference: |
+  def interleave(a, b):
+      out = []
+      for i in range(max(len(a), len(b))):
+          if i < len(a):
+              out.append(a[i])
+          if i < len(b):
+              out.append(b[i])
+      return out
+tags:
+- category:transform
+- difficulty:easy
+- seed
+sensitivity: public

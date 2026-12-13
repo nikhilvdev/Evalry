@@ -1,0 +1,27 @@
+id: to_roman
+language: python
+tier: 1
+prompt: Write to_roman(n) converting an integer from 1 to 3999 to a Roman numeral using the subtractive forms (IV, IX, XL, XC, CD, CM).
+tests: |
+  assert to_roman(1) == 'I'
+  assert to_roman(4) == 'IV'
+  assert to_roman(9) == 'IX'
+  assert to_roman(14) == 'XIV'
+  assert to_roman(58) == 'LVIII'
+  assert to_roman(1994) == 'MCMXCIV'
+  assert to_roman(3999) == 'MMMCMXCIX'
+  assert to_roman(444) == 'CDXLIV'
+reference: |
+  def to_roman(n):
+      vals = [(1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'), (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')]
+      out = ''
+      for v, s in vals:
+          while n >= v:
+              out += s
+              n -= v
+      return out
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

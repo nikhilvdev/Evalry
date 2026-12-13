@@ -1,0 +1,26 @@
+id: parse_positive
+language: python
+tier: 1
+prompt: Write parse_positive(s) returning the integer written in s, which must be a positive whole number (surrounding whitespace is allowed). Raise ValueError if s is not a whole number, or if it is zero or negative.
+tests: |
+  assert parse_positive('5') == 5
+  assert parse_positive(' 12 ') == 12
+  assert parse_positive('1') == 1
+  assert parse_positive('007') == 7
+  for bad in ['0', '-3', 'abc', '', '1.5']:
+      try:
+          parse_positive(bad)
+          raise AssertionError('expected ValueError for ' + repr(bad))
+      except ValueError:
+          pass
+reference: |
+  def parse_positive(s):
+      n = int(s.strip())
+      if n <= 0:
+          raise ValueError('must be positive')
+      return n
+tags:
+- category:transform
+- difficulty:medium
+- seed
+sensitivity: public

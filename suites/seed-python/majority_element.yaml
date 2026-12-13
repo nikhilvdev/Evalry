@@ -1,0 +1,22 @@
+id: majority_element
+language: python
+tier: 1
+prompt: Write majority_element(nums) returning the value that appears more than len(nums) / 2 times, or None if there is no such value.
+tests: |
+  assert majority_element([3, 2, 3]) == 3
+  assert majority_element([2, 2, 1, 1, 1, 2, 2]) == 2
+  assert majority_element([1, 2, 3]) is None
+  assert majority_element([1, 1, 2, 2]) is None
+  assert majority_element([]) is None
+  assert majority_element([7]) == 7
+reference: |
+  def majority_element(nums):
+      for x in set(nums):
+          if nums.count(x) * 2 > len(nums):
+              return x
+      return None
+tags:
+- category:lists
+- difficulty:medium
+- seed
+sensitivity: public

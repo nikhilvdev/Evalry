@@ -1,0 +1,25 @@
+id: most_common_word
+language: python
+tier: 1
+prompt: Write most_common_word(text) returning the word that occurs most often, where a word is a maximal run of ASCII letters compared ignoring case (return it lower-case). On a tie return the alphabetically smallest word. If there are no words return None.
+tests: |
+  assert most_common_word('a b a c') == 'a'
+  assert most_common_word('b a b a') == 'a'
+  assert most_common_word('') is None
+  assert most_common_word('123 !!') is None
+  assert most_common_word('Dog dog CAT cat bird') == 'cat'
+  assert most_common_word('x') == 'x'
+reference: |
+  def most_common_word(text):
+      import re
+      counts = {}
+      for w in re.findall('[a-z]+', text.lower()):
+          counts[w] = counts.get(w, 0) + 1
+      if not counts:
+          return None
+      return sorted(counts, key=lambda w: (-counts[w], w))[0]
+tags:
+- category:dicts
+- difficulty:medium
+- seed
+sensitivity: public

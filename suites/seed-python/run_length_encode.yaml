@@ -1,0 +1,27 @@
+id: run_length_encode
+language: python
+tier: 1
+prompt: Write run_length_encode(s) that compresses runs of equal characters into the character followed by the run length, so 'aaabcc' becomes 'a3b1c2'. The empty string stays empty. The input contains no digits.
+tests: |
+  assert run_length_encode('aaabcc') == 'a3b1c2'
+  assert run_length_encode('') == ''
+  assert run_length_encode('a') == 'a1'
+  assert run_length_encode('abc') == 'a1b1c1'
+  assert run_length_encode('x' * 12) == 'x12'
+  assert run_length_encode('aabbaa') == 'a2b2a2'
+reference: |
+  def run_length_encode(s):
+      out = []
+      i = 0
+      while i < len(s):
+          j = i
+          while j < len(s) and s[j] == s[i]:
+              j += 1
+          out.append(s[i] + str(j - i))
+          i = j
+      return ''.join(out)
+tags:
+- category:strings
+- difficulty:medium
+- seed
+sensitivity: public

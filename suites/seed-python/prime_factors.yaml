@@ -1,0 +1,29 @@
+id: prime_factors
+language: python
+tier: 1
+prompt: Write prime_factors(n) returning the prime factors of n in ascending order, repeating a prime as many times as it divides n. For n below 2 return [].
+tests: |
+  assert prime_factors(12) == [2, 2, 3]
+  assert prime_factors(17) == [17]
+  assert prime_factors(1) == []
+  assert prime_factors(0) == []
+  assert prime_factors(360) == [2, 2, 2, 3, 3, 5]
+  assert prime_factors(2 * 3 * 5 * 7 * 11) == [2, 3, 5, 7, 11]
+  assert prime_factors(49) == [7, 7]
+reference: |
+  def prime_factors(n):
+      out = []
+      d = 2
+      while n >= 2 and d * d <= n:
+          while n % d == 0:
+              out.append(d)
+              n //= d
+          d += 1
+      if n >= 2:
+          out.append(n)
+      return out
+tags:
+- category:math
+- difficulty:medium
+- seed
+sensitivity: public

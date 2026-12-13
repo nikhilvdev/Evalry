@@ -1,0 +1,19 @@
+id: parse_int_list
+language: python
+tier: 1
+prompt: Write parse_int_list(s) turning a comma-separated string of integers into a list of ints. Spaces around items are ignored and empty items are skipped. An empty string gives [].
+tests: |
+  assert parse_int_list('1, 2,3') == [1, 2, 3]
+  assert parse_int_list('') == []
+  assert parse_int_list('  ') == []
+  assert parse_int_list('5') == [5]
+  assert parse_int_list('1,,2,') == [1, 2]
+  assert parse_int_list('-4, +7') == [-4, 7]
+reference: |
+  def parse_int_list(s):
+      return [int(p) for p in (x.strip() for x in s.split(',')) if p]
+tags:
+- category:parsing
+- difficulty:easy
+- seed
+sensitivity: public

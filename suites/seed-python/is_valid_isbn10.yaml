@@ -1,0 +1,28 @@
+id: is_valid_isbn10
+language: python
+tier: 1
+prompt: Write is_valid_isbn10(s) returning True for a valid ISBN-10. Remove hyphens first; what remains must be 10 characters, the first nine ASCII digits and the last a digit or 'X' (meaning 10). Multiply the digits by 10, 9, 8, ..., 1 in order; the ISBN is valid when the sum is divisible by 11.
+tests: |
+  assert is_valid_isbn10('0-306-40615-2') is True
+  assert is_valid_isbn10('0306406152') is True
+  assert is_valid_isbn10('0306406153') is False
+  assert is_valid_isbn10('0-8044-2957-X') is True
+  assert is_valid_isbn10('080442957X') is True
+  assert is_valid_isbn10('12345') is False
+  assert is_valid_isbn10('') is False
+  assert is_valid_isbn10('X306406152') is False
+  assert is_valid_isbn10('03064061x2') is False
+reference: |
+  def is_valid_isbn10(s):
+      s = s.replace('-', '')
+      if len(s) != 10 or not all('0' <= c <= '9' for c in s[:9]):
+          return False
+      if not ('0' <= s[9] <= '9' or s[9] == 'X'):
+          return False
+      vals = [int(c) for c in s[:9]] + [10 if s[9] == 'X' else int(s[9])]
+      return sum(v * (10 - i) for i, v in enumerate(vals)) % 11 == 0
+tags:
+- category:validation
+- difficulty:hard
+- seed
+sensitivity: public

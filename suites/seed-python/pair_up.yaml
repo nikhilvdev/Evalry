@@ -1,0 +1,19 @@
+id: pair_up
+language: python
+tier: 1
+prompt: Write pair_up(a, b, fill) returning a list of two-item lists [a[i], b[i]]. If one list is shorter, use fill in place of its missing items, so the result is as long as the longer list.
+tests: |
+  assert pair_up([1, 2], [3, 4], 0) == [[1, 3], [2, 4]]
+  assert pair_up([1, 2, 3], [9], 0) == [[1, 9], [2, 0], [3, 0]]
+  assert pair_up([], [1, 2], None) == [[None, 1], [None, 2]]
+  assert pair_up([], [], 0) == []
+  assert pair_up(['a'], [], '-') == [['a', '-']]
+reference: |
+  def pair_up(a, b, fill):
+      n = max(len(a), len(b))
+      return [[a[i] if i < len(a) else fill, b[i] if i < len(b) else fill] for i in range(n)]
+tags:
+- category:lists
+- difficulty:easy
+- seed
+sensitivity: public

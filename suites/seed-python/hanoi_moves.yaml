@@ -1,0 +1,22 @@
+id: hanoi_moves
+language: python
+tier: 1
+prompt: Write hanoi_moves(n) returning the moves that solve the Tower of Hanoi with n disks, moving them from peg 'A' to peg 'C' using 'B', as a list of [from, to] pairs in order. Use the standard recursive solution. n = 0 gives [].
+tests: |
+  assert hanoi_moves(0) == []
+  assert hanoi_moves(1) == [['A', 'C']]
+  assert hanoi_moves(2) == [['A', 'B'], ['A', 'C'], ['B', 'C']]
+  assert hanoi_moves(3) == [['A', 'C'], ['A', 'B'], ['C', 'B'], ['A', 'C'], ['B', 'A'], ['B', 'C'], ['A', 'C']]
+  assert len(hanoi_moves(10)) == 1023
+reference: |
+  def hanoi_moves(n):
+      def go(k, a, c, b):
+          if k == 0:
+              return []
+          return go(k - 1, a, b, c) + [[a, c]] + go(k - 1, b, c, a)
+      return go(n, 'A', 'C', 'B')
+tags:
+- category:recursion
+- difficulty:medium
+- seed
+sensitivity: public

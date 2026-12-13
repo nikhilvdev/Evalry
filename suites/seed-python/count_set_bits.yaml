@@ -1,0 +1,19 @@
+id: count_set_bits
+language: python
+tier: 1
+prompt: Write count_set_bits(n) returning how many bits are 1 in the binary representation of the non-negative integer n.
+tests: |
+  assert count_set_bits(0) == 0
+  assert count_set_bits(1) == 1
+  assert count_set_bits(7) == 3
+  assert count_set_bits(8) == 1
+  assert count_set_bits(255) == 8
+  assert count_set_bits(2 ** 40 - 1) == 40
+reference: |
+  def count_set_bits(n):
+      return bin(n).count('1')
+tags:
+- category:bits
+- difficulty:easy
+- seed
+sensitivity: public

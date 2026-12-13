@@ -203,7 +203,12 @@ EVALRY_TOKEN=$TOKEN uv run evalry health --api $API --project app --html health.
 
 It shows flaky solutions (same code scoring differently across runs: investigate the task), tasks nearly every sample solves
 (the suite is going stale), tasks no sample ever solved (check the task before trusting a failure), tag coverage, cost per run
-and per solved task, and how many blocks stood after dispute.
+and per solved task, and how many blocks stood after dispute. It also shows:
+
+- **Baselines**: which are approved, how old, and whether the latest suite has one (a regression gate cannot run without it).
+- **Regression gates**: the latest decisions with the change and its interval; a blocked latest decision is an open issue.
+- **Dataset versions**: their state, and any that is waiting on the validation worker or stopped by a failed check.
+- **Held-out coverage**: how many gradable held-out tasks the latest run graded, so a suite built without the `held_out` split shows up.
 
 ## 8. A gate blocked your pull request
 

@@ -13,12 +13,13 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from statistics import fmean
-from typing import Literal
+from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.monitoring import MonitorReport
+from evalry.gates.baseline import Baseline
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import AGREEMENT_TARGET, MAX_AGE, CalibrationRecord, passing_versions
 from evalry.schemas import RunRecord, Task
@@ -30,6 +31,13 @@ THIN_TAG = 3  # fewer tasks than this under a tag is a coverage gap
 REGRESSION_GATE_TASKS = 100  # plan §6: regression gates need at least 100 tasks
 AGREEMENT_DROP = 0.05
 STALE_AFTER = MAX_AGE * 2 // 3  # warn well before a calibration stops counting
+BASELINE_STALE_AFTER = timedelta(
+    days=60
+)  # a baseline this old no longer says what "no regression" means for today's code
+VALIDATION_WAIT = timedelta(
+    days=1
+)  # a version waiting longer for its sandbox check means no worker is running it
+RECENT_DECISIONS = 5
 
 
 def _pct(v: float | None) -> str:
@@ -96,6 +104,83 @@ class GateHealth(_Strict):
     confirmed_real_rate: float | None  # share of blocks not overturned by a dispute (KPI target 80%+)
 
 
+class BaselineHealth(_Strict):
+    baseline_id: str
+    run_id: str
+    suite_version: str
+    environment: str
+    approved_by: str
+    age_days: int
+    for_latest_suite: bool
+
+
+class BaselinesHealth(_Strict):
+    total: int = 0
+    for_latest_suite: int = 0
+    items: list[BaselineHealth] = []
+
+
+class RegressionDecisionHealth(_Strict):
+    decision_id: str
+    run_id: str
+    baseline_id: str
+    outcome: Literal["pass", "block"]
+    decided_at: datetime
+    mean: float | None
+    lo: float | None
+    hi: float | None
+    n_tasks: int | None
+    warnings: int
+
+
+class RegressionHealth(_Strict):
+    decisions: int = 0
+    blocked: int = 0
+    recent: list[RegressionDecisionHealth] = []
+
+
+class DatasetFacts(NamedTuple):
+    """What the access layer reads for one dataset version; ``compute`` turns it into a health row and issues."""
+
+    dataset_id: str
+    version: str
+    state: Literal["draft", "review", "approved", "deprecated"]
+    since: datetime  # when it entered that state
+    waiting_validation: bool  # the sandbox reference check has not run yet
+    blockers: list[str]  # names of the checks that stop it being approved
+    held_out_gradable: int
+
+
+class DatasetVersionHealth(_Strict):
+    dataset_id: str
+    version: str
+    state: str
+    age_days: int
+    waiting_validation: bool
+    blockers: list[str]
+
+
+class DatasetsHealth(_Strict):
+    versions: int = 0
+    approved: int = 0
+    in_review: int = 0
+    draft: int = 0
+    deprecated: int = 0
+    waiting_validation: int = 0
+    items: list[DatasetVersionHealth] = []
+
+
+class HeldOutHealth(_Strict):
+    dataset: str | None = Field(
+        default=None, description="The dataset the latest run declared, as id@version."
+    )
+    gradable: int = 0
+    graded_in_latest_run: int = 0
+    gates_requiring: int = Field(
+        default=0, description="Decisions made by a gate that required held-out coverage."
+    )
+
+
 class EvalHealth(_Strict):
     generated_at: datetime
     runs: int
@@ -107,6 +192,10 @@ class EvalHealth(_Strict):
     cost: list[RunCost]
     total_cost_usd: float
     issues: list[Issue]
+    baselines: BaselinesHealth = Field(default_factory=BaselinesHealth)
+    regression: RegressionHealth = Field(default_factory=RegressionHealth)
+    datasets: DatasetsHealth = Field(default_factory=DatasetsHealth)
+    held_out: HeldOutHealth = Field(default_factory=HeldOutHealth)
 
 
 def _flakiness(runs: list[RunRecord]) -> Flakiness:
@@ -159,6 +248,125 @@ def _count[K](values: Iterable[K]) -> dict[K, int]:
     return out
 
 
+def _baselines(
+    baselines: list[Baseline], latest: RunRecord | None, cov: Coverage, now: datetime
+) -> tuple[BaselinesHealth, list[Issue]]:
+    suite = latest.suite_version if latest else None
+    rows = [
+        BaselineHealth(
+            baseline_id=b.baseline_id, run_id=b.run_id, suite_version=b.suite_version, environment=b.environment,
+            approved_by=b.approved_by, age_days=(now - b.approved_at).days, for_latest_suite=b.suite_version == suite,
+        )
+        for b in sorted(baselines, key=lambda b: b.approved_at, reverse=True)
+    ]  # fmt: skip
+    mine = [r for r in rows if r.for_latest_suite]
+    issues: list[Issue] = []
+    if latest and not mine:
+        issues.append(Issue(
+            severity="warning" if cov.regression_gate_ready else "info", area="baselines",
+            message=f"Suite {suite!r} has no approved baseline, so a regression gate cannot run against it. Approve a run of it "
+            "as a baseline (PUT /baselines/{id}) from a full-tier run in the environment that gates."
+            + ("" if cov.regression_gate_ready else f" (It also needs {REGRESSION_GATE_TASKS} tasks.)"),
+        ))  # fmt: skip
+    elif mine and timedelta(days=mine[0].age_days) > BASELINE_STALE_AFTER:
+        issues.append(Issue(
+            severity="warning", area="baselines",
+            message=f"The newest baseline for {suite!r} ({mine[0].baseline_id}) is {mine[0].age_days} days old. A regression "
+            "gate compares with it, so re-approve a recent run if the product has changed since.",
+        ))  # fmt: skip
+    return BaselinesHealth(total=len(rows), for_latest_suite=len(mine), items=rows), issues
+
+
+def _regression(decisions: list[GateDecision]) -> tuple[RegressionHealth, list[Issue]]:
+    regs = sorted(
+        (d for d in decisions if d.baseline_id is not None), key=lambda d: d.decided_at, reverse=True
+    )
+    recent = [
+        RegressionDecisionHealth(
+            decision_id=d.decision_id, run_id=d.run_id, baseline_id=d.baseline_id or "", outcome=d.outcome,
+            decided_at=d.decided_at, mean=d.delta.mean if d.delta else None, lo=d.delta.lo if d.delta else None,
+            hi=d.delta.hi if d.delta else None, n_tasks=d.delta.n_tasks if d.delta else None, warnings=len(d.warnings),
+        )
+        for d in regs[:RECENT_DECISIONS]
+    ]  # fmt: skip
+    issues: list[Issue] = []
+    if regs and regs[0].outcome == "block":
+        issues.append(Issue(
+            severity="warning", area="regression",
+            message=f"The latest regression gate blocked run {regs[0].run_id[:12]} against baseline {regs[0].baseline_id}: "
+            f"{regs[0].reasons[0] if regs[0].reasons else 'no reason recorded'}",
+        ))  # fmt: skip
+    if regs and regs[0].warnings:
+        issues.append(Issue(
+            severity="info", area="regression",
+            message=f"The latest regression gate decision carries {len(regs[0].warnings)} slice warnings: "
+            f"{regs[0].warnings[0]}",
+        ))  # fmt: skip
+    return RegressionHealth(
+        decisions=len(regs), blocked=sum(d.outcome == "block" for d in regs), recent=recent
+    ), issues
+
+
+def _datasets(facts: list[DatasetFacts], now: datetime) -> tuple[DatasetsHealth, list[Issue]]:
+    counts = _count(f.state for f in facts)
+    rows = [
+        DatasetVersionHealth(
+            dataset_id=f.dataset_id, version=f.version, state=f.state, age_days=(now - f.since).days,
+            waiting_validation=f.waiting_validation, blockers=f.blockers,
+        )
+        for f in sorted(facts, key=lambda f: f.since, reverse=True)
+    ]  # fmt: skip
+    issues: list[Issue] = []
+    stuck = [f for f in facts if f.waiting_validation and now - f.since > VALIDATION_WAIT]
+    if stuck:
+        names = ", ".join(f"{f.dataset_id}@{f.version}" for f in stuck[:5])
+        issues.append(Issue(
+            severity="warning", area="datasets",
+            message=f"{len(stuck)} dataset versions have waited over a day for reference validation ({names}). Is "
+            "`evalry dataset-validate` running on a node with Docker?",
+        ))  # fmt: skip
+    blocked = [f for f in facts if f.state in ("draft", "review") and f.blockers and not f.waiting_validation]
+    if blocked:
+        names = ", ".join(f"{f.dataset_id}@{f.version} ({', '.join(f.blockers[:2])})" for f in blocked[:4])
+        issues.append(Issue(
+            severity="info", area="datasets",
+            message=f"{len(blocked)} dataset versions cannot be approved yet: {names}.",
+        ))  # fmt: skip
+    if facts and not counts["approved"]:
+        issues.append(Issue(
+            severity="info", area="datasets",
+            message="No dataset version is approved, so no gate can pin a dataset yet. Review and approve one.",
+        ))  # fmt: skip
+    return DatasetsHealth(
+        versions=len(facts), approved=counts["approved"], in_review=counts["review"], draft=counts["draft"],
+        deprecated=counts["deprecated"], waiting_validation=sum(f.waiting_validation for f in facts), items=rows,
+    ), issues  # fmt: skip
+
+
+def _held_out(
+    latest: RunRecord | None, facts: list[DatasetFacts], decisions: list[GateDecision]
+) -> tuple[HeldOutHealth, list[Issue]]:
+    requiring = sum(d.held_out_graded is not None for d in decisions)
+    ref = latest.dataset if latest else None
+    if latest is None or ref is None:
+        return HeldOutHealth(gates_requiring=requiring), []
+    mine = next((f for f in facts if (f.dataset_id, f.version) == (ref.dataset_id, ref.version)), None)
+    gradable, graded = (mine.held_out_gradable if mine else 0), len(latest.held_out)
+    issues: list[Issue] = []
+    if gradable and graded < gradable:
+        issues.append(Issue(
+            severity="warning", area="held-out",
+            message=f"The latest run graded {graded} of the {gradable} gradable held-out tasks of "
+            f"{ref.dataset_id}@{ref.version}. Build the suite with the held_out split so a gate can require them.",
+        ))  # fmt: skip
+    return HeldOutHealth(
+        dataset=f"{ref.dataset_id}@{ref.version}",
+        gradable=gradable,
+        graded_in_latest_run=graded,
+        gates_requiring=requiring,
+    ), issues
+
+
 def compute(
     runs: list[RunRecord],
     suites: dict[str, list[Task]],
@@ -168,6 +376,8 @@ def compute(
     now: datetime,
     monitor: MonitorReport | None = None,
     open_incidents: int = 0,
+    baselines: list[Baseline] | None = None,
+    datasets: list[DatasetFacts] | None = None,
 ) -> EvalHealth:
     runs = sorted(runs, key=lambda r: r.started_at)
     latest = runs[-1] if runs else None
@@ -309,20 +519,40 @@ def compute(
         issues.append(
             Issue(severity="info", area="production", message=f"{open_incidents} eval incidents are open.")
         )
+    base_h, base_issues = _baselines(baselines or [], latest, cov, now)
+    reg_h, reg_issues = _regression(decisions)
+    ds_h, ds_issues = _datasets(datasets or [], now)
+    held_h, held_issues = _held_out(latest, datasets or [], decisions)
+    issues += base_issues + reg_issues + ds_issues + held_issues
     order = {"critical": 0, "warning": 1, "info": 2}
     return EvalHealth(
         generated_at=now, runs=len(runs), flakiness=flaky, saturation=sat, coverage=cov, judges=judges, gates=gates,
         cost=cost, total_cost_usd=sum(c.cost_usd for c in cost), issues=sorted(issues, key=lambda i: order[i.severity]),
+        baselines=base_h, regression=reg_h, datasets=ds_h, held_out=held_h,
     )  # fmt: skip
 
 
 def render_text(h: EvalHealth) -> str:
+    held = (
+        [
+            f"  held-out coverage   {h.held_out.graded_in_latest_run} of {h.held_out.gradable} graded in the latest run ({h.held_out.dataset})"
+        ]
+        if h.held_out.dataset
+        else []
+    )
     lines = [
         f"Eval health at {h.generated_at:%Y-%m-%d %H:%M} UTC over {h.runs} runs",
         f"  flaky solutions     {h.flakiness.flaky}/{h.flakiness.solutions_regraded} ({_pct(h.flakiness.rate)})",
         f"  saturated tasks     {_pct(h.saturation.saturated_share)} of {h.saturation.tasks} in {h.saturation.suite_version}",
         f"  suite coverage      {h.coverage.tasks} tasks; regression-gate ready: {h.coverage.regression_gate_ready}",
         f"  gate decisions      {h.gates.decisions} ({h.gates.blocked} blocked; {_pct(h.gates.confirmed_real_rate)} stood after dispute)",
+        f"  baselines           {h.baselines.total} approved, {h.baselines.for_latest_suite} for the latest suite",
+        f"  regression gates    {h.regression.decisions} decisions ({h.regression.blocked} blocked)",
+        (
+            f"  datasets            {h.datasets.approved} approved, {h.datasets.in_review} in review, {h.datasets.draft} draft; "
+            f"{h.datasets.waiting_validation} waiting on validation"
+        ),
+        *held,
         f"  total spend         ${h.total_cost_usd:.2f}",
         "Issues:" if h.issues else "No open issues.",
     ]
@@ -337,6 +567,9 @@ def render_html(h: EvalHealth) -> str:
         ("Flaky solutions", _pct(h.flakiness.rate), f"{h.flakiness.flaky} of {h.flakiness.solutions_regraded} re-graded"),
         ("Saturated tasks", _pct(h.saturation.saturated_share), f"{h.saturation.tasks} tasks in {h.saturation.suite_version}"),
         ("Gate blocks that stood", _pct(h.gates.confirmed_real_rate), f"{h.gates.blocked} blocks, {h.gates.overturned} overturned"),
+        ("Baselines", str(h.baselines.total), f"{h.baselines.for_latest_suite} for the latest suite"),
+        ("Regression gates", str(h.regression.decisions), f"{h.regression.blocked} blocked"),
+        ("Approved datasets", str(h.datasets.approved), f"{h.datasets.waiting_validation} waiting on validation"),
         ("Total spend", f"${h.total_cost_usd:.2f}", f"{h.runs} runs"),
     ]  # fmt: skip
     tile_html = "".join(
@@ -365,6 +598,27 @@ def render_html(h: EvalHealth) -> str:
             **{f"tag: {k}": n for k, n in h.coverage.by_tag.items()},
         }.items()
     )
+    baselines = "".join(
+        f"<tr><td>{e(b.baseline_id)}</td><td>{e(b.suite_version)}</td><td>{e(b.environment)}</td><td>{e(b.approved_by)}</td>"
+        f"<td>{b.age_days}d</td><td>{'yes' if b.for_latest_suite else 'no'}</td></tr>"
+        for b in h.baselines.items
+    )
+    regressions = "".join(
+        f"<tr><td>{e(r.run_id[:12])}</td><td>{e(r.baseline_id)}</td><td>{e(r.outcome)}</td>"
+        f"<td>{'n/a' if r.mean is None else f'{r.mean:+.3f} ({r.lo:+.3f} to {r.hi:+.3f})'}</td><td>{r.warnings}</td></tr>"
+        for r in h.regression.recent
+    )
+    versions = "".join(
+        f"<tr><td>{e(d.dataset_id)}@{e(d.version)}</td><td>{e(d.state)}</td><td>{d.age_days}d</td>"
+        f"<td>{'waiting' if d.waiting_validation else e(', '.join(d.blockers)) or '-'}</td></tr>"
+        for d in h.datasets.items
+    )
+    held = (
+        f"<p>{h.held_out.graded_in_latest_run} of {h.held_out.gradable} gradable held-out tasks of {e(h.held_out.dataset)} "
+        f"were graded in the latest run; {h.held_out.gates_requiring} decisions required them.</p>"
+        if h.held_out.dataset
+        else ""
+    )
     return f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Eval health</title><style>
 :root{{--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#ddd;--crit:#b00020;--warn:#9a6700;--info:#0b5cad}}
@@ -378,4 +632,7 @@ h2{{margin-top:28px}}</style>
 <div class=g>{tile_html}</div><h2>Open issues</h2><ul>{issues}</ul>
 <h2>Judges</h2><table><tr><th>Version<th>Agreement<th>Can gate<th>Age</tr>{judges}</table>
 <h2>Cost per run</h2><table><tr><th>Run<th>Date<th>Samples<th>Cost<th>Per solved</tr>{costs}</table>
-<h2>Coverage ({h.coverage.tasks} tasks)</h2><table>{cov}</table></html>"""
+<h2>Coverage ({h.coverage.tasks} tasks)</h2><table>{cov}</table>
+<h2>Baselines</h2><table><tr><th>Id<th>Suite<th>Environment<th>Approved by<th>Age<th>Latest suite</tr>{baselines}</table>
+<h2>Recent regression gates</h2><table><tr><th>Run<th>Baseline<th>Outcome<th>Change (interval)<th>Slice warnings</tr>{regressions}</table>
+<h2>Dataset versions</h2><table><tr><th>Version<th>State<th>Since<th>Waiting on / blocked by</tr>{versions}</table>{held}</html>"""

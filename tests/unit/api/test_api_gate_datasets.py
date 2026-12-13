@@ -522,3 +522,65 @@ def test_a_tag_nothing_carries_or_a_minimum_for_a_task_outside_it_is_refused(e: 
     assert (
         covering_gate(e, run_id, digest, held_out_tags=["security"]).status_code == 422
     )  # needs require_held_out
+
+
+# --- eval health sees all of it -------------------------------------------------------------------------------------------
+
+
+def approve_baseline(e: Env, baseline_id: str, run_id: str) -> Any:
+    return e.client.put(
+        f"{BASEP}/baselines/{baseline_id}", json={"run_id": run_id}, headers=e.h("acme-approver")
+    )
+
+
+def health_of(e: Env) -> dict[str, Any]:
+    r = e.client.get(f"{BASEP}/eval-health", headers=e.h("acme-viewer"))
+    assert r.status_code == 200, r.text
+    return dict(r.json())
+
+
+def test_eval_health_shows_a_version_waiting_for_the_validation_worker(e: Env) -> None:
+    body = {"items": [item("a", prompt="p", tests="assert True", reference="return 1", stub="BUG")]}
+    e.client.put(V1, json=body, headers=e.h("acme-author"))
+    h = health_of(e)
+    assert (
+        h["datasets"]["versions"] == 1
+        and h["datasets"]["waiting_validation"] == 1
+        and h["datasets"]["approved"] == 0
+    )
+    assert (
+        h["datasets"]["items"][0]["state"] == "draft"
+        and h["datasets"]["items"][0]["waiting_validation"] is True
+    )
+    assert not [
+        i for i in h["issues"] if "waited over a day" in i["message"]
+    ]  # it has only just been created
+
+
+def test_eval_health_reports_the_dataset_baseline_and_held_out_coverage_of_a_real_run(e: Env) -> None:
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"])
+    assert covering_gate(e, run_id, digest, require_held_out=True).json()["outcome"] == "pass"
+    assert approve_baseline(e, "b1", run_id).status_code == 201
+    h = health_of(e)
+    assert (h["datasets"]["approved"], h["datasets"]["waiting_validation"]) == (1, 0)
+    assert h["held_out"] == {
+        "dataset": "ds@v1",
+        "gradable": 1,
+        "graded_in_latest_run": 1,
+        "gates_requiring": 1,
+    }
+    assert [(b["baseline_id"], b["for_latest_suite"]) for b in h["baselines"]["items"]] == [("b1", True)]
+    assert not [i for i in h["issues"] if i["area"] in ("held-out", "datasets")]
+    suite_issue = [i for i in h["issues"] if i["area"] == "baselines"]
+    assert suite_issue == []  # the latest suite has a fresh baseline
+    assert any(
+        "regression gates need at least 100" in i["message"] for i in h["issues"]
+    )  # and the suite is still small
+
+
+def test_a_run_that_left_held_out_out_is_flagged_by_eval_health(e: Env) -> None:
+    covered_run(e, ["dev", "validation"])  # a suite with no held_out split
+    h = health_of(e)
+    assert (h["held_out"]["gradable"], h["held_out"]["graded_in_latest_run"]) == (1, 0)
+    flagged = [i for i in h["issues"] if i["area"] == "held-out"]
+    assert len(flagged) == 1 and "graded 0 of the 1 gradable held-out tasks" in flagged[0]["message"]
