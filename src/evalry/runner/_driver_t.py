@@ -25,6 +25,10 @@ class SolutionGone(RuntimeError):
 
 
 def main() -> None:
+    sys.stderr.write(
+        "EVALRY-BOOT\n"
+    )  # first: tells the host this container is running, before any solution code exists here
+    sys.stderr.flush()
     out = os.fdopen(os.dup(1), "w", buffering=1)
     sys.stdout = sys.stderr
     problems: list[int] = []
