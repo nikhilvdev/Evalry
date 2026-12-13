@@ -1,6 +1,14 @@
 # Changelog
 ## Unreleased
 
+### Fixed
+- The eval gate failed intermittently on a cold sandbox. `docker run` pulls a missing image itself, so on a fresh runner or worker
+  node the pull happened inside the 10-second grading timeout: the first task timed out, scored 0, and the hard gate blocked a pull
+  request over a task that was never graded (seen on pull requests and on pushes to main, with the code unchanged). The sandbox now
+  pulls the pinned image once per process before any timer starts (`ensure_image`, one pull even when several workers start
+  together). It is best effort: a failed or hung pull is logged and `docker run` fails exactly as before. Images a repository task
+  names are not covered yet.
+
 ### Changed
 - Reference validation now has a worker path. `evalry dataset-validate` (migration 0014, `evalry.datasets.validation`) finds dataset
   versions whose latest report says `reference_validation` did not run, reads the full version with a worker role (held-out items
