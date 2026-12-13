@@ -290,9 +290,47 @@ def reap_orphans(now: float | None = None) -> list[str]:
     return expired
 
 
+PULL_TIMEOUT_S = 600  # a pull is bounded too: a registry that never answers must not hang a worker forever
+_IMAGE_LOCK = threading.Lock()  # one pull at a time, so four workers starting together do not pull four times
+_IMAGES_READY: set[str] = set()
+
+
+def ensure_image(image: str) -> None:
+    """Have the image on this node before a timed run starts, pulling it once per process if it is missing.
+
+    ``docker run`` pulls a missing image by itself, but then the pull happens inside the grading timeout: on a fresh node or a CI
+    runner a slow pull made the first job time out and score 0, and a hard gate then blocked a pull request over a task that
+    was never graded. Best effort on purpose: any failure is logged and left to ``docker run``, which fails exactly as it
+    always did, so exit codes (and what callers make of them) do not change.
+    """
+    with _IMAGE_LOCK:
+        if image in _IMAGES_READY:
+            return
+        try:
+            have = subprocess.run(
+                ["docker", "image", "inspect", image], check=False, capture_output=True, timeout=30
+            )
+            if have.returncode != 0:
+                log.info("pulling sandbox image", image=image)
+                pulled = subprocess.run(
+                    ["docker", "pull", "--quiet", image],
+                    check=False,
+                    capture_output=True,
+                    timeout=PULL_TIMEOUT_S,
+                )
+                if pulled.returncode != 0:
+                    log.warn("could not pull sandbox image", image=image, exit_code=pulled.returncode)  # noqa: G010 (LogQuill API)
+                    return
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warn("could not prepare sandbox image", image=image, error=type(e).__name__)  # noqa: G010 (LogQuill API)
+            return
+        _IMAGES_READY.add(image)
+
+
 def run_python_tests(
     code: str, tests: str, *, timeout_s: float = 10, image: str = PYTHON_IMAGE
 ) -> SandboxResult:
+    ensure_image(image)
     with container_slots(1):
         return _run_python_tests(code, tests, timeout_s=timeout_s, image=image)
 
@@ -378,6 +416,7 @@ def _drain(src: IO[bytes], sink: list[bytes]) -> None:
 def run_python_tests_rpc(
     code: str, tests: str, *, timeout_s: float = 10, image: str = PYTHON_IMAGE
 ) -> SandboxResult:
+    ensure_image(image)
     with container_slots(2):  # solution and tests run in separate containers
         return _run_python_tests_rpc(code, tests, timeout_s=timeout_s, image=image)
 

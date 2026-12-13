@@ -50,6 +50,30 @@ A regression only blocks with at least 100 tasks and 5 samples per task; smaller
 public, so use it to exercise the platform and to spot regressions of one generator against itself, not to compare models: see its
 README. Your own tasks follow the same file format (`id`, `language`, `prompt`, `tests`, optional `reference` and `tags`).
 
+### Getting a dataset approved
+
+A dataset version goes from files to approved in five steps. The first four are an author's, the last an approver's.
+
+```
+# 1. Convert task files (or write the dataset file by hand: {"items": [...]}). Every item records where it came from.
+uv run evalry dataset-from-tasks tasks/ --out dataset.json --source "payments team, 2026-12" --author "Jo Ng" --licence proprietary
+# 2. Check it locally. --sandbox also runs every reference and stub in Docker, which is what a worker would do after upload.
+uv run evalry dataset-check dataset.json --sandbox
+# 3. Store it as an immutable version, then 4. ask for review.
+export EVALRY_TOKEN=...
+uv run evalry dataset-push dataset.json --api https://api.internal --project app --dataset-id payments --version v1
+uv run evalry dataset-move --api https://api.internal --project app --dataset-id payments --version v1 --to review
+# 5. An approver approves it (refused while any check fails or has not run).
+uv run evalry dataset-move --api https://api.internal --project app --dataset-id payments --version v1 --to approved --note "reviewed"
+```
+
+`dataset-check` exits 1 when something blocks approval (a secret or card number, a duplicate, a reference that fails its own tests, a
+stub that passes them) and names the item and the place, never the value. Without `--sandbox` the reference check shows as pending:
+that is not a failure, a worker runs it after upload (`evalry dataset-validate`) and the version cannot be approved until it has.
+The split of each item (dev, validation, held out) comes from a hash of its id, so it never changes: a task held out in one version
+is held out in every later version of every dataset, and adding tasks cannot move it into dev. Items marked confidential or
+restricted need a second approver.
+
 ## 2. Gate a release in CI
 
 Write a rule (`gate.yaml`) naming the approved suite version:

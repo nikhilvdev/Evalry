@@ -1,6 +1,14 @@
 # Changelog
 ## Unreleased
 
+### Fixed
+- The eval gate failed intermittently on a cold sandbox. `docker run` pulls a missing image itself, so on a fresh runner or worker
+  node the pull happened inside the 10-second grading timeout: the first task timed out, scored 0, and the hard gate blocked a pull
+  request over a task that was never graded (seen on pull requests and on pushes to main, with the code unchanged). The sandbox now
+  pulls the pinned image once per process before any timer starts (`ensure_image`, one pull even when several workers start
+  together). It is best effort: a failed or hung pull is logged and `docker run` fails exactly as before. Images a repository task
+  names are not covered yet.
+
 ### Changed
 - Reference validation now has a worker path. `evalry dataset-validate` (migration 0014, `evalry.datasets.validation`) finds dataset
   versions whose latest report says `reference_validation` did not run, reads the full version with a worker role (held-out items
@@ -34,6 +42,13 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Getting a dataset from files to an approver: `evalry dataset-from-tasks` (task files to a dataset file with provenance on every
+  item, a split fixed by each id's own hash so a held-out item can never move into dev in a later version, and a generated
+  do-nothing stub so reference validation also catches tests that check nothing), `dataset-check` (the quality checks locally,
+  with `--sandbox` also reference validation in Docker; exits 1 on anything that blocks approval, a pending sandbox check is not
+  one), `dataset-push` and `dataset-move` (the API, with next steps printed). The seed suite is now also a dataset that passes every
+  check with the real sandbox (107 references pass, 107 stubs fail); this found two card-shaped numbers in its tests, which were
+  changed rather than the scan weakened.
 - A starter suite, `suites/seed-python`: 107 synthetic tier-1 Python tasks in 12 areas and three difficulties, each with hidden tests
   and a reference solution, enough for a regression gate (which needs 100). Checked without Docker (every reference passes, a
   do-nothing stub fails, prompts name their functions and never paste a test) and in the real `rpc` sandbox. An opt-in end-to-end
