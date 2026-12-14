@@ -13,7 +13,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
 from evalry.schemas import RunRecord, SuiteSource, Task
@@ -91,6 +91,12 @@ class Backend(Protocol):
 
     def get_baseline(self, tenant_id: str, project_id: str, baseline_id: str) -> Baseline | None: ...
     def list_baselines(self, tenant_id: str, project_id: str) -> list[Baseline]: ...
+    def put_retirement(self, tenant_id: str, project_id: str, retirement: Retirement) -> bool:
+        """False if this baseline is already retired (a retirement is immutable and happens once)."""
+        ...
+
+    def get_retirement(self, tenant_id: str, project_id: str, baseline_id: str) -> Retirement | None: ...
+    def list_retirements(self, tenant_id: str, project_id: str) -> list[Retirement]: ...
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         """False if a record with this id already exists (calibrations are immutable)."""
         ...
@@ -204,6 +210,7 @@ class MemoryBackend:
         self._suite_sources: dict[tuple[str, str, str], SuiteSource] = {}
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
+        self._retirements: dict[tuple[str, str], dict[str, Retirement]] = {}
         self._signals: dict[tuple[str, str, str], Signal] = {}
         self._incidents: dict[tuple[str, str, str], Incident] = {}
         self._closures: dict[tuple[str, str, str], Closure] = {}
@@ -326,6 +333,26 @@ class MemoryBackend:
         with self._lock:
             return sorted(
                 self._baselines.get((tenant_id, project_id), {}).values(), key=lambda x: x.baseline_id
+            )
+
+    def put_retirement(self, tenant_id: str, project_id: str, retirement: Retirement) -> bool:
+        with self._lock:
+            found = self._retirements.setdefault((tenant_id, project_id), {})
+            if retirement.baseline_id in found or retirement.baseline_id not in self._baselines.get(
+                (tenant_id, project_id), {}
+            ):
+                return False
+            found[retirement.baseline_id] = retirement
+            return True
+
+    def get_retirement(self, tenant_id: str, project_id: str, baseline_id: str) -> Retirement | None:
+        with self._lock:
+            return self._retirements.get((tenant_id, project_id), {}).get(baseline_id)
+
+    def list_retirements(self, tenant_id: str, project_id: str) -> list[Retirement]:
+        with self._lock:
+            return sorted(
+                self._retirements.get((tenant_id, project_id), {}).values(), key=lambda r: r.baseline_id
             )
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:

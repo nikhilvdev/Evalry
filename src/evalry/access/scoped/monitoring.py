@@ -32,6 +32,7 @@ class MonitoringMixin(ScopedBase):
             self._b.list_decisions(t, project_id), pairs, now, monitor=self.production_monitor(project_id, 30, now),
             open_incidents=len(self._open_incident_tasks(project_id)),
             baselines=self._b.list_baselines(t, project_id), datasets=facts,
+            retirements={r.baseline_id: r for r in self._b.list_retirements(t, project_id)},
         )  # fmt: skip
 
     def _dataset_facts(self, project_id: str) -> list[health.DatasetFacts]:

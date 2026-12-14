@@ -50,6 +50,13 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Baseline retirement (migration 0020). `PUT /baselines/{id}/retirement` (approver role) records who retired a baseline, when and why
+  as a separate immutable row, so the baseline itself never changes. A regression gate that names a retired baseline is refused
+  with 409 and records nothing (`decide_regression` refuses it too); decisions made earlier are left as signed. A baseline is
+  retired once, with no undo, and the same request again is a safe retry while a different reason is a conflict. Reads of a baseline
+  show its `retirement` once it has one (absent before, so existing responses are unchanged). Eval health lists retired baselines,
+  counts only those in use for the latest suite, and warns when every baseline of the suite is retired. Not done: a time-limited
+  baseline that retires itself, and a `baseline` command in the CLI (the API only).
 - Getting a dataset from files to an approver: `evalry dataset-from-tasks` (task files to a dataset file with provenance on every
   item, a split fixed by each id's own hash so a held-out item can never move into dev in a later version, and a generated
   do-nothing stub so reference validation also catches tests that check nothing), `dataset-check` (the quality checks locally,

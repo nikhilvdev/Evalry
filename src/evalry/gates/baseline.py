@@ -27,3 +27,18 @@ class Baseline(OmitsWhenEmpty, BaseModel):
     approved_by: str = Field(min_length=1)
     approved_at: datetime
     note: str = Field(default="", max_length=2_000)
+
+
+class Retirement(BaseModel):
+    """The end of a baseline's use: who retired it, when and why. Immutable like the baseline it points at, which it never edits.
+
+    A retired baseline can no longer back a regression gate. Decisions already made against it stay as signed; they are not
+    undone. There is no un-retiring: approve a new baseline from a recent run instead.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    baseline_id: str = Field(min_length=1)
+    retired_by: str = Field(min_length=1)
+    retired_at: datetime
+    reason: str = Field(min_length=1, max_length=2_000)

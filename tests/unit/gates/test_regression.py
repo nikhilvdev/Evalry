@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from evalry.audit.chain import AuditLog
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import Environment, GateDecision, verify
 from evalry.gates.regression import RegressionGateRule, Underpowered, decide_regression, grader_task_means
 from evalry.schemas import DatasetRef, RunRecord
@@ -188,3 +188,15 @@ def test_the_decision_is_audited_as_official_only_in_production(tmp_path: Path) 
 def test_new_fields_are_left_out_of_old_records_so_their_hashes_and_signatures_hold() -> None:
     assert "platform_graded" not in make_run("c", tasks(1), platform_graded=False).model_dump(mode="json")
     assert make_run("c", tasks(1)).model_dump(mode="json")["platform_graded"] is True
+
+
+def test_a_retired_baseline_is_refused_by_the_decision_itself(tmp_path: Path) -> None:
+    gone = Retirement(baseline_id="b1", retired_by="boss", retired_at=NOW, reason="the model changed")
+    with pytest.raises(ValueError, match="was retired on 2026-12-12, so it can no longer gate"):
+        decide_regression(
+            make_run("c", tasks()), BASE, baseline(), RULE, actor="ci", environment="production", project_id="p",
+            tenant_id=None, key=KEY, audit=AuditLog(tmp_path / "a.jsonl"), retirement=gone,
+        )  # fmt: skip
+    assert (
+        not (tmp_path / "a.jsonl").exists() or AuditLog(tmp_path / "a.jsonl").events() == []
+    )  # and nothing was recorded

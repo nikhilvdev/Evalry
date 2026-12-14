@@ -1502,7 +1502,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Baseline"
+                  "$ref": "#/components/schemas/BaselineView"
                 }
               }
             }
@@ -1618,7 +1618,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Baseline"
+                  "$ref": "#/components/schemas/BaselineView"
                 }
               }
             }
@@ -1645,6 +1645,135 @@
           },
           "404": {
             "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "baselines"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/baselines/{baseline_id}/retirement": {
+      "put": {
+        "summary": "Retire a baseline",
+        "description": "Retire a baseline (approver or higher): a regression gate that names it is refused from now on. This cannot be undone,\nbecause a baseline always means the same run; approve a new baseline from a recent run instead. Decisions already made\nagainst it stay as signed. The same request again is a safe retry; a different reason is a conflict.",
+        "operationId": "retireBaseline",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "[a-z0-9][a-z0-9-]{0,62}",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "baseline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "title": "Baseline Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaselineView"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The identical version already existed: nothing changed. Safe to retry a PUT."
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or it belongs to another tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already exists or its state does not allow this.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5768,10 +5897,6 @@
         "title": "AgentSpec",
         "description": "Limits for a tier 4 task; reaching one ends the run and is recorded as a failure category."
       },
-      "Baseline": {
-        "additionalProperties": true,
-        "type": "object"
-      },
       "BaselineHealth": {
         "properties": {
           "baseline_id": {
@@ -5801,6 +5926,11 @@
           "for_latest_suite": {
             "type": "boolean",
             "title": "For Latest Suite"
+          },
+          "retired": {
+            "type": "boolean",
+            "title": "Retired",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -5820,7 +5950,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/Baseline"
+              "$ref": "#/components/schemas/BaselineView"
             },
             "type": "array",
             "title": "Items"
@@ -5868,6 +5998,10 @@
         ],
         "title": "BaselineRequest"
       },
+      "BaselineView": {
+        "additionalProperties": true,
+        "type": "object"
+      },
       "BaselinesHealth": {
         "properties": {
           "total": {
@@ -5878,6 +6012,12 @@
           "for_latest_suite": {
             "type": "integer",
             "title": "For Latest Suite",
+            "description": "In use (not retired) and for the latest suite.",
+            "default": 0
+          },
+          "retired": {
+            "type": "integer",
+            "title": "Retired",
             "default": 0
           },
           "items": {
@@ -8515,6 +8655,58 @@
           "rationale"
         ],
         "title": "ResolutionIn"
+      },
+      "RetireRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why it stops being the comparison point; recorded with who and when."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RetireRequest"
+      },
+      "Retirement": {
+        "properties": {
+          "baseline_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Baseline Id"
+          },
+          "retired_by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Retired By"
+          },
+          "retired_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Retired At"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "baseline_id",
+          "retired_by",
+          "retired_at",
+          "reason"
+        ],
+        "title": "Retirement",
+        "description": "The end of a baseline's use: who retired it, when and why. Immutable like the baseline it points at, which it never edits.\n\nA retired baseline can no longer back a regression gate. Decisions already made against it stay as signed; they are not\nundone. There is no un-retiring: approve a new baseline from a recent run instead."
       },
       "RunCost": {
         "properties": {

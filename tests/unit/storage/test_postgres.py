@@ -78,6 +78,7 @@ def test_migrate_is_idempotent_and_records_a_checksum(pg_db: PgDb) -> None:
         ("0017_held_out_runs.sql", 64),
         ("0018_held_out_tags.sql", 64),
         ("0019_baselines.sql", 64),
+        ("0020_baseline_retirements.sql", 64),
     ]
 
 

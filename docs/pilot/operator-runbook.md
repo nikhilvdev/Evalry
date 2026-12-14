@@ -291,6 +291,7 @@ uv run evalry dataset-validate --name worker@runner-1
 | `409` on a run request | The run is already recorded and immutable. Use a different generator name to run again |
 | Approving a baseline returns `409` "not graded by the platform" | The run was uploaded, or recorded before migration 0019 marked platform-graded runs. Request a new run and approve that |
 | A regression gate returns `409` "needs >= 100 tasks and >= 5 samples/task" | The run or its baseline is a smoke-tier run. Run the full suite with enough `samples`, or gate on a hard gate instead |
+| A regression gate returns `409` "was retired on ..." | The baseline was retired on purpose (the reason is in the message). Approve a new baseline from a recent full-tier run and name it in the rule; a retirement cannot be undone |
 | A regression gate returns `409` "approved in staging, so it cannot gate in production" | Baselines are per environment. Approve a baseline from a production run |
 | A dataset cannot be approved: "reference_validation did not run" | No `evalry dataset-validate` is running, or it cannot reach Postgres or Docker. Start it; the version is picked up within `--poll` seconds |
 | `dataset-validate` prints "a known-good check failed in the sandbox" or "Docker could not run the container" | The sandbox is not working (Docker down, image missing, node out of resources). Nothing was recorded; fix the node, the waiting versions are retried |

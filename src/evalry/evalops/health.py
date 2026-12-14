@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.monitoring import MonitorReport
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import AGREEMENT_TARGET, MAX_AGE, CalibrationRecord, passing_versions
 from evalry.schemas import RunRecord, Task
@@ -112,11 +112,13 @@ class BaselineHealth(_Strict):
     approved_by: str
     age_days: int
     for_latest_suite: bool
+    retired: bool = False
 
 
 class BaselinesHealth(_Strict):
     total: int = 0
-    for_latest_suite: int = 0
+    for_latest_suite: int = Field(default=0, description="In use (not retired) and for the latest suite.")
+    retired: int = 0
     items: list[BaselineHealth] = []
 
 
@@ -249,19 +251,31 @@ def _count[K](values: Iterable[K]) -> dict[K, int]:
 
 
 def _baselines(
-    baselines: list[Baseline], latest: RunRecord | None, cov: Coverage, now: datetime
+    baselines: list[Baseline],
+    latest: RunRecord | None,
+    cov: Coverage,
+    now: datetime,
+    retirements: dict[str, Retirement],
 ) -> tuple[BaselinesHealth, list[Issue]]:
     suite = latest.suite_version if latest else None
     rows = [
         BaselineHealth(
             baseline_id=b.baseline_id, run_id=b.run_id, suite_version=b.suite_version, environment=b.environment,
             approved_by=b.approved_by, age_days=(now - b.approved_at).days, for_latest_suite=b.suite_version == suite,
+            retired=b.baseline_id in retirements,
         )
         for b in sorted(baselines, key=lambda b: b.approved_at, reverse=True)
     ]  # fmt: skip
-    mine = [r for r in rows if r.for_latest_suite]
+    mine = [r for r in rows if r.for_latest_suite and not r.retired]  # only a baseline in use can back a gate
+    gone = [r for r in rows if r.for_latest_suite and r.retired]
     issues: list[Issue] = []
-    if latest and not mine:
+    if latest and not mine and gone:
+        issues.append(Issue(
+            severity="warning" if cov.regression_gate_ready else "info", area="baselines",
+            message=f"Every baseline for suite {suite!r} is retired ({len(gone)}), so a regression gate cannot run against it. "
+            "Approve a new baseline (PUT /baselines/{id}) from a recent full-tier run.",
+        ))  # fmt: skip
+    elif latest and not mine:
         issues.append(Issue(
             severity="warning" if cov.regression_gate_ready else "info", area="baselines",
             message=f"Suite {suite!r} has no approved baseline, so a regression gate cannot run against it. Approve a run of it "
@@ -274,7 +288,9 @@ def _baselines(
             message=f"The newest baseline for {suite!r} ({mine[0].baseline_id}) is {mine[0].age_days} days old. A regression "
             "gate compares with it, so re-approve a recent run if the product has changed since.",
         ))  # fmt: skip
-    return BaselinesHealth(total=len(rows), for_latest_suite=len(mine), items=rows), issues
+    return BaselinesHealth(
+        total=len(rows), for_latest_suite=len(mine), retired=sum(r.retired for r in rows), items=rows
+    ), issues
 
 
 def _regression(decisions: list[GateDecision]) -> tuple[RegressionHealth, list[Issue]]:
@@ -378,6 +394,7 @@ def compute(
     open_incidents: int = 0,
     baselines: list[Baseline] | None = None,
     datasets: list[DatasetFacts] | None = None,
+    retirements: dict[str, Retirement] | None = None,
 ) -> EvalHealth:
     runs = sorted(runs, key=lambda r: r.started_at)
     latest = runs[-1] if runs else None
@@ -519,7 +536,7 @@ def compute(
         issues.append(
             Issue(severity="info", area="production", message=f"{open_incidents} eval incidents are open.")
         )
-    base_h, base_issues = _baselines(baselines or [], latest, cov, now)
+    base_h, base_issues = _baselines(baselines or [], latest, cov, now, retirements or {})
     reg_h, reg_issues = _regression(decisions)
     ds_h, ds_issues = _datasets(datasets or [], now)
     held_h, held_issues = _held_out(latest, datasets or [], decisions)
@@ -546,7 +563,7 @@ def render_text(h: EvalHealth) -> str:
         f"  saturated tasks     {_pct(h.saturation.saturated_share)} of {h.saturation.tasks} in {h.saturation.suite_version}",
         f"  suite coverage      {h.coverage.tasks} tasks; regression-gate ready: {h.coverage.regression_gate_ready}",
         f"  gate decisions      {h.gates.decisions} ({h.gates.blocked} blocked; {_pct(h.gates.confirmed_real_rate)} stood after dispute)",
-        f"  baselines           {h.baselines.total} approved, {h.baselines.for_latest_suite} for the latest suite",
+        f"  baselines           {h.baselines.total} approved ({h.baselines.retired} retired), {h.baselines.for_latest_suite} in use for the latest suite",
         f"  regression gates    {h.regression.decisions} decisions ({h.regression.blocked} blocked)",
         (
             f"  datasets            {h.datasets.approved} approved, {h.datasets.in_review} in review, {h.datasets.draft} draft; "
@@ -567,7 +584,7 @@ def render_html(h: EvalHealth) -> str:
         ("Flaky solutions", _pct(h.flakiness.rate), f"{h.flakiness.flaky} of {h.flakiness.solutions_regraded} re-graded"),
         ("Saturated tasks", _pct(h.saturation.saturated_share), f"{h.saturation.tasks} tasks in {h.saturation.suite_version}"),
         ("Gate blocks that stood", _pct(h.gates.confirmed_real_rate), f"{h.gates.blocked} blocks, {h.gates.overturned} overturned"),
-        ("Baselines", str(h.baselines.total), f"{h.baselines.for_latest_suite} for the latest suite"),
+        ("Baselines", str(h.baselines.total), f"{h.baselines.for_latest_suite} in use for the latest suite, {h.baselines.retired} retired"),
         ("Regression gates", str(h.regression.decisions), f"{h.regression.blocked} blocked"),
         ("Approved datasets", str(h.datasets.approved), f"{h.datasets.waiting_validation} waiting on validation"),
         ("Total spend", f"${h.total_cost_usd:.2f}", f"{h.runs} runs"),
@@ -600,7 +617,7 @@ def render_html(h: EvalHealth) -> str:
     )
     baselines = "".join(
         f"<tr><td>{e(b.baseline_id)}</td><td>{e(b.suite_version)}</td><td>{e(b.environment)}</td><td>{e(b.approved_by)}</td>"
-        f"<td>{b.age_days}d</td><td>{'yes' if b.for_latest_suite else 'no'}</td></tr>"
+        f"<td>{b.age_days}d</td><td>{'yes' if b.for_latest_suite else 'no'}</td><td>{'retired' if b.retired else 'in use'}</td></tr>"
         for b in h.baselines.items
     )
     regressions = "".join(
@@ -633,6 +650,6 @@ h2{{margin-top:28px}}</style>
 <h2>Judges</h2><table><tr><th>Version<th>Agreement<th>Can gate<th>Age</tr>{judges}</table>
 <h2>Cost per run</h2><table><tr><th>Run<th>Date<th>Samples<th>Cost<th>Per solved</tr>{costs}</table>
 <h2>Coverage ({h.coverage.tasks} tasks)</h2><table>{cov}</table>
-<h2>Baselines</h2><table><tr><th>Id<th>Suite<th>Environment<th>Approved by<th>Age<th>Latest suite</tr>{baselines}</table>
+<h2>Baselines</h2><table><tr><th>Id<th>Suite<th>Environment<th>Approved by<th>Age<th>Latest suite<th>State</tr>{baselines}</table>
 <h2>Recent regression gates</h2><table><tr><th>Run<th>Baseline<th>Outcome<th>Change (interval)<th>Slice warnings</tr>{regressions}</table>
 <h2>Dataset versions</h2><table><tr><th>Version<th>State<th>Since<th>Waiting on / blocked by</tr>{versions}</table>{held}</html>"""

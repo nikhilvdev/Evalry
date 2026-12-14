@@ -163,3 +163,121 @@ def test_an_unknown_baseline_or_one_approved_in_another_environment_is_refused(e
     assert (
         r.status_code == 409 and "approved in production, so it cannot gate in staging" in r.json()["error"]
     )
+
+
+# --- retirement ---------------------------------------------------------------------------------------------------------------
+
+
+def retire(
+    e: Env, baseline_id: str = "b1", reason: str = "the model changed", who: str = "acme-approver"
+) -> Any:
+    return e.client.put(f"{P}/baselines/{baseline_id}/retirement", json={"reason": reason}, headers=e.h(who))
+
+
+def approved(e: Env) -> None:
+    store(e, make_run("base", tasks()))
+    assert approve(e, "b1", "base").status_code == 201
+
+
+def test_an_approver_retires_a_baseline_and_every_read_shows_it(e: Env) -> None:
+    approved(e)
+    r = retire(e)
+    assert r.status_code == 201 and r.headers["Location"] == f"{P}/baselines/b1"
+    body = r.json()
+    assert body["baseline_id"] == "b1" and body["run_id"] == "base"  # the approval itself is untouched
+    assert (body["retirement"]["retired_by"], body["retirement"]["reason"]) == (
+        "acme-approver",
+        "the model changed",
+    )
+    assert body["retirement"]["retired_at"]
+    again = retire(e)
+    assert (
+        again.status_code == 200 and again.json() == body
+    )  # a retry is safe and returns the original retirement
+    assert e.client.get(f"{P}/baselines/b1", headers=e.h("acme-viewer")).json() == body
+    assert e.client.get(f"{P}/baselines", headers=e.h("acme-viewer")).json()["items"] == [body]
+    audit = [ev for ev in e.audit.events() if ev.action == "baseline.retired"]
+    assert (
+        len(audit) == 1
+        and audit[0].actor == "acme-approver"
+        and audit[0].details["reason"] == "the model changed"
+    )
+
+
+def test_a_baseline_in_use_shows_no_retirement_and_keeps_its_old_shape(e: Env) -> None:
+    approved(e)
+    assert "retirement" not in e.client.get(f"{P}/baselines/b1", headers=e.h("acme-viewer")).json()
+
+
+def test_a_retirement_cannot_change_cannot_be_undone_and_needs_an_approver(e: Env) -> None:
+    approved(e)
+    for who in ("acme-viewer", "acme-author"):
+        assert retire(e, who=who).status_code == 403
+    assert retire(e, baseline_id="nope").status_code == 404
+    assert retire(e, reason="").status_code == 422
+    assert retire(e).status_code == 201
+    other = retire(e, reason="a different reason")
+    assert other.status_code == 409 and "cannot change" in other.json()["error"]
+    assert (
+        e.client.get(f"{P}/baselines/b1", headers=e.h("acme-viewer")).json()["retirement"]["reason"]
+        == "the model changed"
+    )
+    assert (
+        e.client.put(f"{P}/baselines/b1", json={"run_id": "base"}, headers=e.h("acme-approver"))
+        .json()
+        .get("retirement")
+    )  # approving again shows it, never reverses it
+
+
+def test_other_tenants_cannot_see_or_retire_a_baseline(e: Env) -> None:
+    approved(e)
+    e.setup_project("globex")
+    assert retire(e, who="globex-approver").status_code == 404
+    assert e.client.get(f"{P}/baselines/b1", headers=e.h("globex-viewer", "globex")).status_code == 404
+
+
+def test_a_retired_baseline_no_longer_gates_and_the_old_decision_stands(e: Env) -> None:
+    approved(e)
+    store(e, make_run("cand", tasks()))
+    before = regress(e, "cand")
+    assert before.status_code == 200 and before.json()["outcome"] == "pass"
+    decisions = [ev for ev in e.audit.events() if ev.action in ("gate.decided", "gate.rehearsed")]
+    assert retire(e).status_code == 201
+
+    refused = regress(e, "cand")
+    assert refused.status_code == 409
+    msg = refused.json()["error"]
+    assert (
+        "was retired on" in msg
+        and "by acme-approver: the model changed" in msg
+        and "approve a new baseline" in msg.lower()
+    )
+    assert [
+        ev for ev in e.audit.events() if ev.action in ("gate.decided", "gate.rehearsed")
+    ] == decisions  # nothing recorded
+    old = e.client.get(f"{P}/decisions/{before.json()['decision_id']}", headers=e.h("acme-viewer"))
+    assert old.json() == before.json() and old.json()["signature"]  # the earlier decision is untouched
+
+
+def test_a_new_baseline_takes_over_after_a_retirement(e: Env) -> None:
+    approved(e)
+    store(e, make_run("fresh", tasks()))
+    store(e, make_run("cand", tasks()))
+    retire(e)
+    assert approve(e, "b2", "fresh").status_code == 201
+    assert regress(e, "cand", baseline_id="b1").status_code == 409
+    assert regress(e, "cand", baseline_id="b2").json()["outcome"] == "pass"
+
+
+def test_eval_health_counts_a_retired_baseline_as_gone(e: Env) -> None:
+    approved(e)
+    health = e.client.get(f"{P}/eval-health", headers=e.h("acme-viewer")).json()["baselines"]
+    assert (health["total"], health["retired"], health["for_latest_suite"]) == (1, 0, 1)
+    retire(e)
+    health = e.client.get(f"{P}/eval-health", headers=e.h("acme-viewer")).json()
+    assert (
+        health["baselines"]["total"],
+        health["baselines"]["retired"],
+        health["baselines"]["for_latest_suite"],
+    ) == (1, 1, 0)
+    assert health["baselines"]["items"][0]["retired"] is True

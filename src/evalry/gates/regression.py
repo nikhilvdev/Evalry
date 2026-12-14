@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pydantic import Field
 
 from evalry.audit.chain import AuditLog
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import (
     Environment,
     GateDecision,
@@ -145,6 +145,7 @@ def decide_regression(
     now: datetime | None = None,
     slices: dict[str, list[str]] | None = None,
     calibrated_judges: frozenset[str] = frozenset(),
+    retirement: Retirement | None = None,
 ) -> GateDecision:
     """Evaluate the candidate against the baseline run, sign the decision and record it in the audit log.
 
@@ -159,6 +160,11 @@ def decide_regression(
     if (baseline.baseline_id, baseline.run_id) != (rule.baseline_id, base_run.run_id):
         raise ValueError(
             "The baseline passed in is not the one the rule names, or its run is not the one it approved."
+        )
+    if retirement is not None:
+        raise ValueError(
+            f"Baseline {baseline.baseline_id!r} was retired on {retirement.retired_at:%Y-%m-%d}, so it can no longer gate. "
+            "Approve a new baseline from a recent run."
         )
     if baseline.environment != environment:
         raise ValueError(
