@@ -1,6 +1,6 @@
 [project]
 name = "evalry"
-version = "0.1.0.dev0"
+version = "0.0.1"
 description = "Evaluate AI-generated code in a sandbox: hidden tests in a separate container, N-sample suites with pass@k, paired-bootstrap run comparison, signed hard gates, and a multi-tenant API with roles and a hash-chained audit log."
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

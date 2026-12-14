@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## 0.0.1 - unreleased
 
 ### Fixed
 - Intermittent grading failures under load. The rpc runner started the solution's clock when it launched the two `docker run`
@@ -50,6 +50,7 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- The first release is `0.0.1`: `pyproject.toml`, `evalry.__version__` and `uv.lock` all say it, and this heading is the entry the release workflow looks for. A test (`tests/unit/architecture/test_release_version.py`) now fails an ordinary pull request when those four places disagree, instead of the release job failing after the tag is pushed.
 - GitHub Sponsors: `.github/FUNDING.yml` adds the Sponsor button to the repository, the README links to the sponsors page, and the package metadata carries a `Sponsor` URL.
 - `SECURITY.md`: how to report a vulnerability privately (by email), what is in and out of scope, and what response to expect. The response times are targets for a one-person project, not guarantees.
 - A logo (`docs/assets`): the mark, and the name in light and dark versions that the README picks by theme. The name is drawn as outlines, so it does not depend on installed fonts. `make_logo.py` regenerates the files.
@@ -364,6 +365,6 @@
 - `SampleResult` gains optional `image`, `seed`, `isolation`, `dataset_version` and `judge_version`. Records written before this still load
   as valid v1 records.
 
-## 0.1.0.dev0 - unreleased
+## 0.0.1.dev1
 
 First development release. Task and run-record v1 schemas and LogQuill logging; no evaluation engine yet.
