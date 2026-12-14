@@ -140,6 +140,12 @@ def gate_regression(
             f"Baseline {baseline.baseline_id!r} was approved in {baseline.environment}, so it cannot gate in {environment}. "
             f"Approve a baseline from a run in {environment}."
         )
+    retired = scope.get_retirement(project_id, baseline.baseline_id)
+    if retired:
+        raise Conflict(
+            f"Baseline {baseline.baseline_id!r} was retired on {retired.retired_at:%Y-%m-%d} by {retired.retired_by}: "
+            f"{retired.reason} A retired baseline no longer gates. Approve a new baseline from a recent run and name it in the rule."
+        )
     base_run = scope.get_run(project_id, baseline.run_id)
     calibrated = _calibrated(scope, project_id, rule.grader, rule.grader_version, now)
     try:  # slice warnings are a bonus: a suite that is not stored (an imported run) just means no slices

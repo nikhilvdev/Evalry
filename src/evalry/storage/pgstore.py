@@ -19,7 +19,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
 from evalry.schemas import RunRecord, SuiteSource, Task
@@ -212,6 +212,30 @@ class PostgresBackend:
                 (tenant_id, project_id),
             ).fetchall()
         return [Baseline.model_validate(r[0]) for r in rows]
+
+    def put_retirement(self, tenant_id: str, project_id: str, retirement: Retirement) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO baseline_retirements (tenant_id, project_id, baseline_id, retired_at, retirement) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (tenant_id, project_id, retirement.baseline_id, retirement.retired_at, Jsonb(retirement.model_dump(mode="json"))),
+            ).rowcount == 1  # fmt: skip
+
+    def get_retirement(self, tenant_id: str, project_id: str, baseline_id: str) -> Retirement | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT retirement FROM baseline_retirements WHERE tenant_id = %s AND project_id = %s AND baseline_id = %s",
+                (tenant_id, project_id, baseline_id),
+            ).fetchone()
+        return None if row is None else Retirement.model_validate(row[0])
+
+    def list_retirements(self, tenant_id: str, project_id: str) -> list[Retirement]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT retirement FROM baseline_retirements WHERE tenant_id = %s AND project_id = %s ORDER BY baseline_id COLLATE "C"',
+                (tenant_id, project_id),
+            ).fetchall()
+        return [Retirement.model_validate(r[0]) for r in rows]
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._tx(tenant_id) as c:

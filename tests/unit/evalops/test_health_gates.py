@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from evalry.evalops import health
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision, RegressionDelta
 from evalry.schemas import DatasetRef, RunRecord, SampleResult, Task
 
@@ -250,3 +250,71 @@ def test_the_text_and_html_reports_show_the_new_sections_and_escape_content() ->
     assert "<script>x</script>" not in page and "&lt;script&gt;x&lt;/script&gt;" in page and "a&amp;b" in page
     assert "<b>bad</b>" not in page and "Recent regression gates" in page and "Dataset versions" in page
     assert "http://" not in page and "https://" not in page  # still no external loads
+
+
+# --- retired baselines ----------------------------------------------------------------------------------------------------------
+
+
+def retired(bid: str) -> dict[str, Retirement]:
+    return {bid: Retirement(baseline_id=bid, retired_by="boss", retired_at=NOW, reason="the model changed")}
+
+
+def test_a_retired_baseline_is_listed_but_does_not_count_as_one_in_use() -> None:
+    h = compute(
+        runs=[run()],
+        suites=suite(100),
+        baselines=[baseline("old", age=30), baseline("new", age=2)],
+        retirements=retired("old"),
+    )
+    assert (h.baselines.total, h.baselines.retired, h.baselines.for_latest_suite) == (2, 1, 1)
+    assert [(b.baseline_id, b.retired) for b in h.baselines.items] == [("new", False), ("old", True)]
+    assert messages(h, "baselines") == []  # the newest one is still in use and fresh
+
+
+def test_when_every_baseline_of_the_suite_is_retired_the_gate_is_unusable_and_health_says_so() -> None:
+    h = compute(
+        runs=[run()],
+        suites=suite(100),
+        baselines=[baseline("a"), baseline("b")],
+        retirements={**retired("a"), **retired("b")},
+    )
+    assert h.baselines.for_latest_suite == 0
+    [(severity, text)] = messages(h, "baselines")
+    assert (
+        severity == "warning"
+        and "Every baseline for suite 's1' is retired (2)" in text
+        and "Approve a new baseline" in text
+    )
+    small = compute(runs=[run()], suites=suite(10), baselines=[baseline("a")], retirements=retired("a"))
+    assert (
+        messages(small, "baselines")[0][0] == "info"
+    )  # not yet a warning while the suite is too small to gate anyway
+
+
+def test_a_retired_baseline_never_triggers_the_stale_warning_but_the_one_in_use_can() -> None:
+    old_in_use = compute(
+        runs=[run()],
+        suites=suite(100),
+        baselines=[baseline("a", age=90), baseline("b", age=200)],
+        retirements=retired("a"),
+    )
+    assert (
+        "(b)" in messages(old_in_use, "baselines")[0][1]
+        and "200 days old" in messages(old_in_use, "baselines")[0][1]
+    )
+    old_retired = compute(
+        runs=[run()],
+        suites=suite(100),
+        baselines=[baseline("a", age=90), baseline("b", age=3)],
+        retirements=retired("a"),
+    )
+    assert messages(old_retired, "baselines") == []
+
+
+def test_the_text_and_html_reports_show_retirement() -> None:
+    h = compute(
+        runs=[run()], suites=suite(100), baselines=[baseline("a"), baseline("b")], retirements=retired("a")
+    )
+    assert "2 approved (1 retired), 1 in use for the latest suite" in health.render_text(h)
+    page = health.render_html(h)
+    assert ">retired<" in page and ">in use<" in page and "1 in use for the latest suite, 1 retired" in page

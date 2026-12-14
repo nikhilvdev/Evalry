@@ -160,6 +160,12 @@ gate for prompt, model or agent changes, where nothing is simply right or wrong.
    run, who approved it, when and in which environment, and never changes. Only a run the platform graded itself qualifies: an
    uploaded run (`POST /runs`) is history and is refused, however it is labelled, and every result must have `rpc` isolation.
    Production is the only environment whose baselines can gate production, so approve it from a production run.
+   **Retiring.** When a baseline no longer says what "no regression" means (the model, the prompt or the suite moved on), retire it:
+   `PUT /baselines/{id}/retirement` with `{"reason": "..."}` (approver or higher). From then on a regression gate that names it is
+   refused with `409` and nothing is recorded; eval health stops counting it and warns when no baseline in use is left for the
+   latest suite. A retirement is final, because a baseline always means the same run: approve a new baseline from a recent run and
+   name it in the rule. Gate decisions already made against the retired baseline stay as signed. The same request again is a safe
+   retry; a different reason is a conflict.
 2. **Gate a new run against it.** `POST /runs/{run_id}/regression-gate` with a rule (approver or higher):
 
 ```json

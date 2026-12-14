@@ -83,6 +83,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "label_status": ("labeling", "Get a batch's status"),
     "export_labels": ("labeling", "Export golden labels"),
     "approve_baseline": ("baselines", "Approve a run as a baseline"),
+    "retire_baseline": ("baselines", "Retire a baseline"),
     "list_baselines": ("baselines", "List baselines"),
     "get_baseline": ("baselines", "Get a baseline"),
     "record_gate_decision": ("gates", "Record a gate decision"),

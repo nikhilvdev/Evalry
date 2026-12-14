@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from evalry.access.errors import Conflict, NotFound
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
-from evalry.gates.baseline import Baseline
+from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import Environment
 
 
@@ -69,3 +69,37 @@ class BaselinesMixin(ScopedBase):
     def list_baselines(self, project_id: str) -> list[Baseline]:
         self._resolve(project_id, Action.READ)
         return self._b.list_baselines(self._p.tenant_id, project_id)
+
+    def retire_baseline(
+        self, project_id: str, baseline_id: str, reason: str, *, now: datetime | None = None
+    ) -> tuple[Retirement, bool]:
+        """Retire a baseline (approver or higher): it can no longer back a regression gate. Returns the retirement and whether it
+        is new. Retiring happens once and cannot be undone, because a baseline names a run that never changes; approve a new
+        baseline from a recent run instead. The same request again is a safe retry, and a different reason is a conflict. Gate
+        decisions already made against the baseline are not touched."""
+        self._resolve(project_id, Action.APPROVE)
+        if self._b.get_baseline(self._p.tenant_id, project_id, baseline_id) is None:
+            raise NotFound(f"Baseline {baseline_id!r} was not found in project {project_id!r}.")
+        retirement = Retirement(
+            baseline_id=baseline_id, retired_by=self._p.subject, retired_at=now or datetime.now(UTC), reason=reason
+        )  # fmt: skip
+        if self._b.put_retirement(self._p.tenant_id, project_id, retirement):
+            self._record("baseline.retired", project_id, baseline_id, reason=reason[:200])
+            return retirement, True
+        existing = self._b.get_retirement(self._p.tenant_id, project_id, baseline_id)
+        if existing and existing.reason == reason:
+            return existing, False
+        raise Conflict(
+            f"Baseline {baseline_id!r} is already retired (by {existing.retired_by if existing else 'someone'}) with a different "
+            "reason, and a retirement cannot change. Approve a new baseline instead."
+        )
+
+    def get_retirement(self, project_id: str, baseline_id: str) -> Retirement | None:
+        """The retirement of a baseline, or None while it is in use."""
+        self._resolve(project_id, Action.READ)
+        return self._b.get_retirement(self._p.tenant_id, project_id, baseline_id)
+
+    def list_retirements(self, project_id: str) -> dict[str, Retirement]:
+        """Every retirement of the project, by baseline id."""
+        self._resolve(project_id, Action.READ)
+        return {r.baseline_id: r for r in self._b.list_retirements(self._p.tenant_id, project_id)}
