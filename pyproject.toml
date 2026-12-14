@@ -20,6 +20,9 @@ dependencies = [
     "uvicorn>=0.54.0",
 ]
 
+[project.urls]
+Sponsor = "https://github.com/sponsors/nikhilvdev"
+
 [project.scripts]
 evalry = "evalry.cli:main"
 evalry-api = "evalry.api.server:main"

@@ -14,6 +14,8 @@ isolation, audit trails, access control and cost governance.
 
 **Docs:** [What Evalry is](docs/overview.md) | [How to use it](docs/usage.md) (local, CI gate, server, API) | [Security policy](SECURITY.md)
 
+**Support:** Evalry is free and open source (Apache-2.0). If it is useful to you, you can [♥ sponsor its development](https://github.com/sponsors/nikhilvdev).
+
 ## What exists
 
 | Module | Purpose |

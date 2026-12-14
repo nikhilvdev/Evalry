@@ -50,6 +50,7 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- GitHub Sponsors: `.github/FUNDING.yml` adds the Sponsor button to the repository, the README links to the sponsors page, and the package metadata carries a `Sponsor` URL.
 - `SECURITY.md`: how to report a vulnerability privately (by email), what is in and out of scope, and what response to expect. The response times are targets for a one-person project, not guarantees.
 - A logo (`docs/assets`): the mark, and the name in light and dark versions that the README picks by theme. The name is drawn as outlines, so it does not depend on installed fonts. `make_logo.py` regenerates the files.
 - Health trends. Eval health now includes the latest suite's last 20 runs as points (solved share, saturated share, tasks never
