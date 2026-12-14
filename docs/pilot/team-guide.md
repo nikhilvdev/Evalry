@@ -208,6 +208,11 @@ and per solved task, and how many blocks stood after dispute. It also shows:
 - **Baselines**: which are approved, how old, and whether the latest suite has one (a regression gate cannot run without it).
 - **Regression gates**: the latest decisions with the change and its interval; a blocked latest decision is an open issue.
 - **Dataset versions**: their state, and any that is waiting on the validation worker or stopped by a failed check.
+- **Trends**: for the latest suite's last 20 runs, a sparkline and a direction (rising, falling or steady) for flaky solutions,
+  saturated tasks, solved samples and cost per solved task, plus gate decisions by week. The direction compares the newer half of
+  the window with the older half and needs at least 4 runs. A rising flakiness or saturation line becomes a warning *before* it is
+  critical, so you can act while a gate is still trustworthy. A falling score is shown but never raised as an issue: it usually
+  means the model changed, not that the eval is unhealthy.
 - **Held-out coverage**: how many gradable held-out tasks the latest run graded, so a suite built without the `held_out` split shows up.
 
 ## 8. A gate blocked your pull request
