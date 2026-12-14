@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Evalry">
+  <title>Evalry</title>
+  <rect width="64" height="64" rx="15" fill="#4F46E5"/>
+  <path d="M16.5 33.5 L27 44 L47.5 20.5" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15 52 H49" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>
+</svg>

@@ -1,4 +1,9 @@
-# Evalry
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evalry-logo-dark.svg">
+    <img src="docs/assets/evalry-logo.svg" alt="Evalry" width="300">
+  </picture>
+</h1>
 
 A shared platform for evaluating AI-generated code, the datasets that feed and judge it, and the evals themselves, with
 isolation, audit trails, access control and cost governance.

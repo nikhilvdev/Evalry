@@ -50,6 +50,7 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- A logo (`docs/assets`): the mark, and the name in light and dark versions that the README picks by theme. The name is drawn as outlines, so it does not depend on installed fonts. `make_logo.py` regenerates the files.
 - Health trends. Eval health now includes the latest suite's last 20 runs as points (solved share, saturated share, tasks never
   solved, flakiness against the runs before it, cost per solved task) and gate decisions by week, all derived from the runs and
   decisions already stored, so no new instrumentation or storage. Each metric gets a direction from the newer half of the window
