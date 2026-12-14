@@ -12,7 +12,7 @@ isolation, audit trails, access control and cost governance.
 > API with OIDC, PostgreSQL storage with tenant isolation, audit log, object storage, durable queue, suite registry. Not built:
 > the worker process, live model providers, judges, datasets, SSO login flow, Kubernetes runners.
 
-**Docs:** [What Evalry is](docs/overview.md) | [How to use it](docs/usage.md) (local, CI gate, server, API)
+**Docs:** [What Evalry is](docs/overview.md) | [How to use it](docs/usage.md) (local, CI gate, server, API) | [Security policy](SECURITY.md)
 
 ## What exists
 
