@@ -7267,6 +7267,9 @@
           },
           "held_out": {
             "$ref": "#/components/schemas/HeldOutHealth"
+          },
+          "trends": {
+            "$ref": "#/components/schemas/TrendsHealth"
           }
         },
         "additionalProperties": false,
@@ -8912,6 +8915,84 @@
         ],
         "title": "RunStatus"
       },
+      "RunTrendPoint": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples"
+          },
+          "solved_share": {
+            "type": "number",
+            "title": "Solved Share"
+          },
+          "saturated_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saturated Share"
+          },
+          "never_solved": {
+            "type": "integer",
+            "title": "Never Solved"
+          },
+          "flaky_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flaky Rate",
+            "description": "Of this run's solutions graded in an earlier run, the share that has scored differently in any run so far."
+          },
+          "regraded": {
+            "type": "integer",
+            "title": "Regraded"
+          },
+          "cost_per_solved_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Solved Usd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "started_at",
+          "samples",
+          "solved_share",
+          "saturated_share",
+          "never_solved",
+          "flaky_rate",
+          "regraded",
+          "cost_per_solved_usd"
+        ],
+        "title": "RunTrendPoint",
+        "description": "One run in the trend window. Each value is about this run alone (flakiness compares it with the runs before it)."
+      },
       "SampleResult-Input": {
         "properties": {
           "task_id": {
@@ -9660,6 +9741,142 @@
         ],
         "title": "TextLabelContent",
         "description": "Text with a human-assigned label: ground truth for a classification eval or for judge calibration."
+      },
+      "TrendSignal": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "flaky_rate",
+              "saturated_share",
+              "solved_share",
+              "cost_per_solved_usd"
+            ],
+            "title": "Metric"
+          },
+          "earlier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earlier"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recent"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
+            "description": "recent minus earlier (a fraction of earlier for cost)."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "rising",
+              "falling",
+              "steady",
+              "unknown"
+            ],
+            "title": "Direction"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric",
+          "earlier",
+          "recent",
+          "change",
+          "direction"
+        ],
+        "title": "TrendSignal",
+        "description": "Whether a metric is moving: the mean of the newer half of the window against the older half."
+      },
+      "TrendsHealth": {
+        "properties": {
+          "suite_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suite Version"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/RunTrendPoint"
+            },
+            "type": "array",
+            "title": "Points",
+            "default": []
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/TrendSignal"
+            },
+            "type": "array",
+            "title": "Signals",
+            "default": []
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekPoint"
+            },
+            "type": "array",
+            "title": "Weeks",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TrendsHealth"
+      },
+      "WeekPoint": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "decisions": {
+            "type": "integer",
+            "title": "Decisions"
+          },
+          "blocked": {
+            "type": "integer",
+            "title": "Blocked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "week_start",
+          "decisions",
+          "blocked"
+        ],
+        "title": "WeekPoint"
       },
       "Problem": {
         "properties": {

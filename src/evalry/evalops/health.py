@@ -11,7 +11,7 @@ import hashlib
 import html
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from statistics import fmean
 from typing import Literal, NamedTuple
 
@@ -38,6 +38,12 @@ VALIDATION_WAIT = timedelta(
     days=1
 )  # a version waiting longer for its sandbox check means no worker is running it
 RECENT_DECISIONS = 5
+TREND_RUNS = 20  # the trend window: the latest suite's most recent runs
+TREND_MIN_POINTS = 4  # fewer values than this and a metric has no trend, only points
+TREND_WEEKS = 8
+FLAKY_RISE = 0.02  # flakiness up by 2 points between the older and the newer half of the window
+SATURATION_RISE = 0.10  # saturation up by 10 points
+COST_RISE = 0.5  # cost per solved task up by half
 
 
 def _pct(v: float | None) -> str:
@@ -183,6 +189,45 @@ class HeldOutHealth(_Strict):
     )
 
 
+class RunTrendPoint(_Strict):
+    """One run in the trend window. Each value is about this run alone (flakiness compares it with the runs before it)."""
+
+    run_id: str
+    started_at: datetime
+    samples: int
+    solved_share: float
+    saturated_share: float | None
+    never_solved: int
+    flaky_rate: float | None = Field(
+        description="Of this run's solutions graded in an earlier run, the share that has scored differently in any run so far."
+    )
+    regraded: int
+    cost_per_solved_usd: float | None
+
+
+class WeekPoint(_Strict):
+    week_start: date
+    decisions: int
+    blocked: int
+
+
+class TrendSignal(_Strict):
+    """Whether a metric is moving: the mean of the newer half of the window against the older half."""
+
+    metric: Literal["flaky_rate", "saturated_share", "solved_share", "cost_per_solved_usd"]
+    earlier: float | None
+    recent: float | None
+    change: float | None = Field(description="recent minus earlier (a fraction of earlier for cost).")
+    direction: Literal["rising", "falling", "steady", "unknown"]
+
+
+class TrendsHealth(_Strict):
+    suite_version: str | None = None
+    points: list[RunTrendPoint] = []
+    signals: list[TrendSignal] = []
+    weeks: list[WeekPoint] = []
+
+
 class EvalHealth(_Strict):
     generated_at: datetime
     runs: int
@@ -198,6 +243,7 @@ class EvalHealth(_Strict):
     regression: RegressionHealth = Field(default_factory=RegressionHealth)
     datasets: DatasetsHealth = Field(default_factory=DatasetsHealth)
     held_out: HeldOutHealth = Field(default_factory=HeldOutHealth)
+    trends: TrendsHealth = Field(default_factory=TrendsHealth)
 
 
 def _flakiness(runs: list[RunRecord]) -> Flakiness:
@@ -383,6 +429,97 @@ def _held_out(
     ), issues
 
 
+def _run_point(run: RunRecord, history: dict[tuple[str, str], set[float]]) -> RunTrendPoint:
+    """The point for one run. ``history`` holds the scores earlier runs gave each (task, code); it is extended with this run's."""
+    mine: dict[tuple[str, str], set[float]] = defaultdict(set)
+    for s in run.results:
+        mine[(s.task_hash, s.code_digest or hashlib.sha256(s.code.encode()).hexdigest())].add(s.composite)
+    regraded = [k for k in mine if k in history]
+    flaky = sum(len(history[k] | mine[k]) > 1 for k in regraded)
+    for k, v in mine.items():
+        history.setdefault(k, set()).update(v)
+    sat = _saturation(run)
+    solved = sum(s.composite == 1.0 for s in run.results)
+    cost = sum(s.cost_usd for s in run.results)
+    return RunTrendPoint(
+        run_id=run.run_id, started_at=run.started_at, samples=len(run.results),
+        solved_share=solved / len(run.results) if run.results else 0.0, saturated_share=sat.saturated_share,
+        never_solved=len(sat.never_solved), flaky_rate=flaky / len(regraded) if regraded else None, regraded=len(regraded),
+        cost_per_solved_usd=cost / solved if solved else None,
+    )  # fmt: skip
+
+
+def _signal(
+    metric: Literal["flaky_rate", "saturated_share", "solved_share", "cost_per_solved_usd"],
+    values: list[float | None],
+    threshold: float,
+    *,
+    relative: bool = False,
+) -> TrendSignal:
+    known = [v for v in values if v is not None]
+    if len(known) < TREND_MIN_POINTS:
+        return TrendSignal(metric=metric, earlier=None, recent=None, change=None, direction="unknown")
+    half = len(known) // 2
+    earlier, recent = fmean(known[:half]), fmean(known[-half:])
+    change = (recent - earlier) / earlier if relative and earlier else recent - earlier
+    direction: Literal["rising", "falling", "steady"] = (
+        "rising" if change >= threshold else "falling" if change <= -threshold else "steady"
+    )
+    return TrendSignal(metric=metric, earlier=earlier, recent=recent, change=change, direction=direction)
+
+
+def _trends(
+    runs: list[RunRecord], decisions: list[GateDecision], now: datetime
+) -> tuple[TrendsHealth, list[Issue]]:
+    """History from the records the platform already keeps, so it needs no new instrumentation and always matches them.
+
+    Runs of the latest suite only (scores of different suites are not comparable); the runs before the window still count as
+    history for flakiness. A trend is the newer half of the window against the older half: it needs ``TREND_MIN_POINTS`` values.
+    """
+    weeks: dict[date, list[GateDecision]] = defaultdict(list)
+    for d in decisions:
+        if now - d.decided_at <= timedelta(weeks=TREND_WEEKS):
+            weeks[d.decided_at.date() - timedelta(days=d.decided_at.weekday())].append(d)
+    week_points = [
+        WeekPoint(week_start=w, decisions=len(ds), blocked=sum(d.outcome == "block" for d in ds))
+        for w, ds in sorted(weeks.items())
+    ]
+    if not runs:
+        return TrendsHealth(weeks=week_points), []
+    suite = runs[-1].suite_version
+    history: dict[tuple[str, str], set[float]] = {}
+    points = [_run_point(r, history) for r in runs if r.suite_version == suite][-TREND_RUNS:]
+    signals = [
+        _signal("flaky_rate", [p.flaky_rate for p in points], FLAKY_RISE),
+        _signal("saturated_share", [p.saturated_share for p in points], SATURATION_RISE),
+        _signal("solved_share", [p.solved_share for p in points], 0.1),
+        _signal("cost_per_solved_usd", [p.cost_per_solved_usd for p in points], COST_RISE, relative=True),
+    ]
+    by = {s.metric: s for s in signals}
+    issues: list[Issue] = []
+    f, sat, c = by["flaky_rate"], by["saturated_share"], by["cost_per_solved_usd"]
+    if f.direction == "rising" and f.recent is not None and f.earlier is not None and f.recent >= 0.01:
+        issues.append(Issue(
+            severity="warning", area="flakiness trend",
+            message=f"Flakiness is rising: {_pct(f.recent)} of re-graded solutions scored differently in the newer half of the last "
+            f"{len(points)} runs of {suite!r}, up from {_pct(f.earlier)}. Find the nondeterministic task or environment now, before "
+            "it blocks a release.",
+        ))  # fmt: skip
+    if sat.direction == "rising" and sat.recent is not None and sat.earlier is not None:
+        issues.append(Issue(
+            severity="warning", area="saturation trend",
+            message=f"Saturation is rising: {_pct(sat.recent)} of tasks are solved by nearly every sample, up from {_pct(sat.earlier)} "
+            f"over the last {len(points)} runs of {suite!r}. At {_pct(SATURATED_SUITE_SHARE)} the suite can no longer show an "
+            "improvement: add harder tasks.",
+        ))  # fmt: skip
+    if c.direction == "rising" and c.change is not None:
+        issues.append(Issue(
+            severity="info", area="cost trend",
+            message=f"Cost per solved task is up {c.change:.0%} between the older and newer half of the last {len(points)} runs.",
+        ))  # fmt: skip
+    return TrendsHealth(suite_version=suite, points=points, signals=signals, weeks=week_points), issues
+
+
 def compute(
     runs: list[RunRecord],
     suites: dict[str, list[Task]],
@@ -540,13 +677,56 @@ def compute(
     reg_h, reg_issues = _regression(decisions)
     ds_h, ds_issues = _datasets(datasets or [], now)
     held_h, held_issues = _held_out(latest, datasets or [], decisions)
-    issues += base_issues + reg_issues + ds_issues + held_issues
+    trend_h, trend_issues = _trends(runs, decisions, now)
+    issues += base_issues + reg_issues + ds_issues + held_issues + trend_issues
     order = {"critical": 0, "warning": 1, "info": 2}
     return EvalHealth(
         generated_at=now, runs=len(runs), flakiness=flaky, saturation=sat, coverage=cov, judges=judges, gates=gates,
         cost=cost, total_cost_usd=sum(c.cost_usd for c in cost), issues=sorted(issues, key=lambda i: order[i.severity]),
-        baselines=base_h, regression=reg_h, datasets=ds_h, held_out=held_h,
+        baselines=base_h, regression=reg_h, datasets=ds_h, held_out=held_h, trends=trend_h,
     )  # fmt: skip
+
+
+_BARS = "▁▂▃▄▅▆▇█"
+_LABEL = {
+    "flaky_rate": "flaky solutions",
+    "saturated_share": "saturated tasks",
+    "solved_share": "solved samples",
+    "cost_per_solved_usd": "cost per solved",
+}
+
+
+def _spark(values: list[float | None]) -> str:
+    """One bar per run, scaled between the window's own lowest and highest value; a dot where there is no value."""
+    known = [v for v in values if v is not None]
+    if not known:
+        return ""
+    lo, hi = min(known), max(known)
+    return "".join(
+        "·" if v is None else _BARS[0] if hi == lo else _BARS[round((v - lo) / (hi - lo) * (len(_BARS) - 1))]
+        for v in values
+    )
+
+
+def _series(t: TrendsHealth, metric: str) -> list[float | None]:
+    return [getattr(p, metric) for p in t.points]
+
+
+def _fmt(metric: str, v: float | None) -> str:
+    return "n/a" if v is None else f"${v:.4f}" if metric == "cost_per_solved_usd" else f"{v:.1%}"
+
+
+def _trend_text(t: TrendsHealth) -> list[str]:
+    if not t.points:
+        return []
+    lines = [f"  trends over the last {len(t.points)} runs of {t.suite_version}:"]
+    for s in t.signals:
+        if s.direction == "unknown":
+            note = f"needs {TREND_MIN_POINTS} runs with a value"
+        else:
+            note = f"{_fmt(s.metric, s.earlier)} -> {_fmt(s.metric, s.recent)}  {s.direction}"
+        lines.append(f"    {_LABEL[s.metric]:<18} {_spark(_series(t, s.metric)):<{TREND_RUNS}}  {note}")
+    return lines
 
 
 def render_text(h: EvalHealth) -> str:
@@ -570,11 +750,24 @@ def render_text(h: EvalHealth) -> str:
             f"{h.datasets.waiting_validation} waiting on validation"
         ),
         *held,
+        *_trend_text(h.trends),
         f"  total spend         ${h.total_cost_usd:.2f}",
         "Issues:" if h.issues else "No open issues.",
     ]
     lines += [f"  [{i.severity.upper()}] {i.area}: {i.message}" for i in h.issues]
     return "\n".join(lines)
+
+
+def _svg_spark(values: list[float | None], width: int = 120, height: int = 24) -> str:
+    """A small line chart as inline SVG: numbers only, so there is nothing to escape and nothing to load."""
+    known = [(i, v) for i, v in enumerate(values) if v is not None]
+    if len(known) < 2:
+        return ""
+    lo, hi = min(v for _, v in known), max(v for _, v in known)
+    span = hi - lo or 1.0
+    step = width / max(len(values) - 1, 1)
+    pts = " ".join(f"{i * step:.1f},{height - 2 - (v - lo) / span * (height - 4):.1f}" for i, v in known)
+    return f'<svg width={width} height={height} viewBox="0 0 {width} {height}" role=img aria-label=trend><polyline fill=none stroke=currentColor stroke-width=1.5 points="{pts}"/></svg>'
 
 
 def render_html(h: EvalHealth) -> str:
@@ -636,6 +829,25 @@ def render_html(h: EvalHealth) -> str:
         if h.held_out.dataset
         else ""
     )
+    trend_rows = "".join(
+        f"<tr><td>{e(_LABEL[s.metric])}</td><td>{_svg_spark(_series(h.trends, s.metric))}</td>"
+        f"<td>{'needs more runs' if s.direction == 'unknown' else e(_fmt(s.metric, s.earlier) + ' to ' + _fmt(s.metric, s.recent))}</td>"
+        f"<td class={'warn' if s.direction == 'rising' and s.metric in ('flaky_rate', 'saturated_share') else 'mut'}>{e(s.direction)}</td></tr>"
+        for s in h.trends.signals
+    )
+    week_rows = "".join(
+        f"<tr><td>{w.week_start}</td><td>{w.decisions}</td><td>{w.blocked}</td></tr>" for w in h.trends.weeks
+    )
+    trend_html = (
+        f"<h2>Trends (last {len(h.trends.points)} runs of {e(h.trends.suite_version or '')})</h2>"
+        f"<table><tr><th>Metric<th>History<th>Older half to newer half<th>Direction</tr>{trend_rows}</table>"
+        if h.trends.points
+        else ""
+    ) + (
+        f"<h2>Gate decisions by week</h2><table><tr><th>Week of<th>Decisions<th>Blocked</tr>{week_rows}</table>"
+        if week_rows
+        else ""
+    )
     return f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Eval health</title><style>
 :root{{--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#ddd;--crit:#b00020;--warn:#9a6700;--info:#0b5cad}}
@@ -644,7 +856,7 @@ body{{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;ma
 .g{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}}.t{{border:1px solid var(--line);border-radius:8px;padding:12px}}
 .l,.s{{color:var(--mut);font-size:13px}}.v{{font-size:28px;font-weight:600}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid var(--line);padding:6px;text-align:left}}li.critical b{{color:var(--crit)}}li.warning b{{color:var(--warn)}}li.info b{{color:var(--info)}}
-h2{{margin-top:28px}}</style>
+h2{{margin-top:28px}}td.warn{{color:var(--warn);font-weight:600}}td.mut{{color:var(--mut)}}</style>
 <h1>Eval health</h1><p class=s>Generated {h.generated_at:%Y-%m-%d %H:%M} UTC</p>
 <div class=g>{tile_html}</div><h2>Open issues</h2><ul>{issues}</ul>
 <h2>Judges</h2><table><tr><th>Version<th>Agreement<th>Can gate<th>Age</tr>{judges}</table>
@@ -652,4 +864,4 @@ h2{{margin-top:28px}}</style>
 <h2>Coverage ({h.coverage.tasks} tasks)</h2><table>{cov}</table>
 <h2>Baselines</h2><table><tr><th>Id<th>Suite<th>Environment<th>Approved by<th>Age<th>Latest suite<th>State</tr>{baselines}</table>
 <h2>Recent regression gates</h2><table><tr><th>Run<th>Baseline<th>Outcome<th>Change (interval)<th>Slice warnings</tr>{regressions}</table>
-<h2>Dataset versions</h2><table><tr><th>Version<th>State<th>Since<th>Waiting on / blocked by</tr>{versions}</table>{held}</html>"""
+<h2>Dataset versions</h2><table><tr><th>Version<th>State<th>Since<th>Waiting on / blocked by</tr>{versions}</table>{held}{trend_html}</html>"""

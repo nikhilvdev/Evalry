@@ -50,6 +50,19 @@
   off, `decide()` raises `ValueError`, so the CLI, `gate_run` and the API refuse them. The test suite turns the switch on.
 
 ### Added
+- Health trends. Eval health now includes the latest suite's last 20 runs as points (solved share, saturated share, tasks never
+  solved, flakiness against the runs before it, cost per solved task) and gate decisions by week, all derived from the runs and
+  decisions already stored, so no new instrumentation or storage. Each metric gets a direction from the newer half of the window
+  against the older half (at least 4 values). New warnings: flakiness rising (up 2 points or more) and saturation rising (up 10
+  points or more), both before they reach the existing critical thresholds, and an info note when cost per solved task is up by
+  half. A falling score is shown but not raised, since a model change is not an eval fault. The text report draws a sparkline per
+  metric and the HTML report an inline SVG one (no scripts, nothing loaded). The field is optional, so older clients still parse the
+  response. Not done: runs of different suites are not joined, flakiness is "ever scored differently", so it only rises, and the
+  window is fixed at 20 runs.
+- Baselines from the command line: `evalry baseline-approve`, `baseline-retire` and `baseline-list` (the last follows every page and
+  hides retired baselines unless `--all`). They use the same token, HTTPS rule and exit codes as the other API commands, and are
+  tested against the real API in process as well as against a fake network. Not done: a command to run a regression gate (CI
+  uses the API), and a `baseline-show` for one baseline.
 - Baseline retirement (migration 0020). `PUT /baselines/{id}/retirement` (approver role) records who retired a baseline, when and why
   as a separate immutable row, so the baseline itself never changes. A regression gate that names a retired baseline is refused
   with 409 and records nothing (`decide_regression` refuses it too); decisions made earlier are left as signed. A baseline is

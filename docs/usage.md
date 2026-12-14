@@ -166,6 +166,16 @@ gate for prompt, model or agent changes, where nothing is simply right or wrong.
    latest suite. A retirement is final, because a baseline always means the same run: approve a new baseline from a recent run and
    name it in the rule. Gate decisions already made against the retired baseline stay as signed. The same request again is a safe
    retry; a different reason is a conflict.
+   From the command line (token in `EVALRY_TOKEN`, approver role to approve or retire):
+
+   ```
+   uv run evalry baseline-approve --api https://api.internal --project app --baseline-id release-1 --run-id <run id> --note "first release"
+   uv run evalry baseline-list    --api https://api.internal --project app          # add --all to include retired ones
+   uv run evalry baseline-retire  --api https://api.internal --project app --baseline-id release-1 --reason "the model changed"
+   ```
+
+   Each exits 0 on success (a repeat of the same request says "already approved" or "already retired") and 2 when the API refuses,
+   printing its reason: an uploaded run, an unknown run, a different run under an id already taken, or a role that is too low.
 2. **Gate a new run against it.** `POST /runs/{run_id}/regression-gate` with a rule (approver or higher):
 
 ```json
