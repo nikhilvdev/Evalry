@@ -5,7 +5,7 @@ description = "Evaluate AI-generated code in a sandbox: hidden tests in a separa
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [
-    { name = "Nikhil Arora", email = "nikhil290192@gmail.com" }
+    { name = "Nikhil Arora", email = "nikhil.scales.systems@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
@@ -19,6 +19,9 @@ dependencies = [
     "pyyaml>=6.0.3",
     "uvicorn>=0.54.0",
 ]
+
+[project.urls]
+Sponsor = "https://github.com/sponsors/nikhilvdev"
 
 [project.scripts]
 evalry = "evalry.cli:main"
