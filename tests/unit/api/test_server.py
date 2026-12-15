@@ -16,6 +16,7 @@ from evalry.api.server import main as server_main
 from evalry.cli import main as cli_main
 from evalry.schemas import GraderScore, RunRecord, SampleResult
 from evalry.storage.pgstore import PostgresBackend
+from evalry.storage.sqlite import SQLiteBackend
 from tests.conftest import PgDb
 
 ISS, AUD = "https://issuer.test", "evalry-api"
@@ -41,7 +42,7 @@ def key_file(tmp_path: Path, private_key: Any) -> Path:
 def dev_env(key_file: Path, **extra: str) -> dict[str, str]:
     return {
         "EVALRY_ENV": "dev", "EVALRY_OIDC_ISSUER": ISS, "EVALRY_OIDC_AUDIENCE": AUD,
-        "EVALRY_OIDC_PUBLIC_KEY_FILE": str(key_file), **extra,
+        "EVALRY_OIDC_PUBLIC_KEY_FILE": str(key_file), **({} if "EVALRY_DB_APP_DSN" in extra else {"EVALRY_DB_SQLITE": ":memory:"}), **extra,
     }  # fmt: skip
 
 
@@ -138,13 +139,52 @@ def test_error_messages_never_contain_secret_values(key_file: Path) -> None:
 
 
 def test_main_exits_2_with_the_problems_and_starts_nothing(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     for name in [k for k in list(__import__("os").environ) if k.startswith("EVALRY_")]:
         monkeypatch.delenv(name)
     with pytest.raises(SystemExit) as e:
         server_main()
-    assert e.value.code == 2 and "EVALRY_ENV" in capsys.readouterr().err
+    cap = capfd.readouterr()
+    assert e.value.code == 2 and "EVALRY_ENV" in cap.out + cap.err  # the log record, on whichever stream
+
+
+def test_sqlite_is_dev_only_and_excludes_postgres(key_file: Path, tmp_path: Path) -> None:
+    db = str(tmp_path / "evalry.db")
+    with pytest.raises(ConfigError, match="EVALRY_DB_SQLITE is only allowed when EVALRY_ENV=dev"):
+        load_settings({**dev_env(key_file), "EVALRY_ENV": "staging", "EVALRY_DB_SQLITE": db})
+    with pytest.raises(ConfigError, match="EVALRY_DB_SQLITE or EVALRY_DB_APP_DSN, not both"):
+        load_settings(dev_env(key_file, EVALRY_DB_SQLITE=db, EVALRY_DB_APP_DSN="postgresql://x"))
+
+
+def test_dev_sqlite_keeps_tenants_across_restarts(key_file: Path, tmp_path: Path) -> None:
+    env = dev_env(
+        key_file, EVALRY_DB_SQLITE=str(tmp_path / "evalry.db"), EVALRY_AUDIT_FILE=str(tmp_path / "a.jsonl")
+    )
+    first, _ = build_stores(load_settings(env))
+    assert isinstance(first, SQLiteBackend)
+    first.create_tenant("acme", "alice")
+    first.close()
+    second, _ = build_stores(load_settings(env))
+    assert second.is_tenant_admin("acme", "alice")
+
+
+def test_dev_defaults_to_a_sqlite_file_unless_a_database_is_set(key_file: Path) -> None:
+    bare = {k: v for k, v in dev_env(key_file).items() if k != "EVALRY_DB_SQLITE"}
+    assert load_settings(bare).sqlite_path == Path("evalry.db")
+    assert load_settings({**bare, "EVALRY_DB_APP_DSN": "postgresql://x"}).sqlite_path is None
+    assert load_settings({**bare, "EVALRY_DB_SQLITE": "other.db"}).sqlite_path == Path("other.db")
+
+
+def test_restarting_dev_with_the_same_tenants_keeps_the_data(tmp_path: Path, key_file: Path) -> None:
+    env = dev_env(
+        key_file,
+        EVALRY_DB_SQLITE=str(tmp_path / "evalry.db"),
+        EVALRY_AUDIT_FILE=str(tmp_path / "a.jsonl"),
+        EVALRY_DEV_TENANTS="acme:alice",
+    )
+    build_app(load_settings(env))
+    build_app(load_settings(env))  # a second start must not fail on the tenant that is already there
 
 
 # -- dev mode (memory store, local audit file) --------------------------------------------------------------------------

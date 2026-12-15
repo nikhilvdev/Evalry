@@ -7,7 +7,6 @@ eval owner controls (``EVALRY_JUDGE_RUBRIC_FILE``); it is part of the judge vers
 
 import hmac
 import os
-import sys
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -169,7 +168,8 @@ def main() -> None:
     try:
         s = load_settings(os.environ)
     except ConfigError as e:
-        print(e, file=sys.stderr)
+        log.error("invalid configuration", error=str(e))
+        log.flush()  # SystemExit follows; do not lose the record
         raise SystemExit(2) from e
     app = create_judge_app(AnthropicJudge(s.model, s.rubric, s.rates), token=s.token, allowed=s.allowed)
     uvicorn.run(app, host=s.host, port=s.port, access_log=False)

@@ -223,3 +223,7 @@ __marimo__/
 *Enterprise Platform Plan*.md
 docs-internal/
 CLAUDE.md
+
+# Local dev state (SQLite file and its WAL, local audit chain)
+evalry.db*
+evalry-audit.jsonl

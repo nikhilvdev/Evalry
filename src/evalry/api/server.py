@@ -1,14 +1,13 @@
 """Server entry point: build the API from environment variables and run it.
 
 Configuration is validated up front and every problem is reported at once, never echoing a secret value. staging and
-production require PostgreSQL; the in-memory store and the local audit file exist for ``dev`` only. Secrets (database passwords
+production require PostgreSQL; SQLite (the default when no database is set) and the local audit file exist for ``dev`` only. Secrets (database passwords
 inside the DSNs, the gate signing key) come from the environment, so they are not in a file or on a command line. The server
 binds to loopback unless told otherwise; put TLS termination and a body-size limit in front of it.
 """
 
 import os
 import re
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,15 +16,20 @@ import uvicorn
 from fastapi import FastAPI
 
 from evalry.access import Store
+from evalry.access.errors import Conflict
 from evalry.api.app import create_app
 from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment
+from evalry.log import get_logger
 from evalry.scheduler.jobs import JobQueue, JobStore
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.objects import FileObjectStore, ObjectStore, S3ObjectStore
 from evalry.storage.pgjobs import PostgresJobQueue
 from evalry.storage.pgstore import PostgresAuditSink, PostgresBackend
+from evalry.storage.sqlite import SQLiteBackend
+
+log = get_logger("api-server")
 
 _ENVIRONMENTS: tuple[str, ...] = ("dev", "staging", "production")
 _TENANT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -54,6 +58,7 @@ class Settings:
     s3_bucket: str | None = None
     s3_endpoint: str | None = None
     s3_keys: tuple[str, str] | None = None
+    sqlite_path: Path | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -89,9 +94,15 @@ def load_settings(env: Mapping[str, str]) -> Settings:
 
     app_dsn, admin_dsn = get("EVALRY_DB_APP_DSN"), get("EVALRY_DB_ADMIN_DSN")
     if environment in ("staging", "production") and not app_dsn:
-        problems.append(
-            f"EVALRY_DB_APP_DSN is required in {environment}: the in-memory store is for dev only."
-        )
+        problems.append(f"EVALRY_DB_APP_DSN is required in {environment}: SQLite is for dev only.")
+
+    sqlite = get("EVALRY_DB_SQLITE")
+    if is_dev and not sqlite and not app_dsn:
+        sqlite = "evalry.db"  # dev default: state survives a restart without any setup
+    if sqlite and not is_dev:
+        problems.append("EVALRY_DB_SQLITE is only allowed when EVALRY_ENV=dev; use EVALRY_DB_APP_DSN.")
+    if sqlite and app_dsn:
+        problems.append("Set EVALRY_DB_SQLITE or EVALRY_DB_APP_DSN, not both.")
 
     object_dir, bucket = get("EVALRY_OBJECT_DIR"), get("EVALRY_S3_BUCKET")
     access_key, secret_key = get("EVALRY_S3_ACCESS_KEY"), get("EVALRY_S3_SECRET_KEY")
@@ -146,6 +157,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         s3_bucket=bucket,
         s3_endpoint=get("EVALRY_S3_ENDPOINT"),
         s3_keys=(access_key, secret_key) if bucket and access_key and secret_key else None,
+        sqlite_path=Path(sqlite) if sqlite else None,
     )
 
 
@@ -159,7 +171,9 @@ def _keys(settings: Settings) -> KeyResolver:
 
 
 def build_stores(settings: Settings) -> tuple[Backend, AuditLog]:
-    """PostgreSQL backend with the audit chain in the database, or (dev only) memory with a local audit file."""
+    """PostgreSQL backend with the audit chain in the database, or (dev only) SQLite or memory with a local audit file."""
+    if settings.sqlite_path:
+        return SQLiteBackend(settings.sqlite_path), AuditLog(settings.audit_file)
     if settings.db_app_dsn:
         pg = PostgresBackend(settings.db_app_dsn, admin_dsn=settings.db_admin_dsn)
         return pg, AuditLog(PostgresAuditSink(pg))
@@ -188,8 +202,13 @@ def build_app(settings: Settings) -> FastAPI:
     for (
         tenant,
         admin,
-    ) in settings.dev_tenants:  # dev convenience: the in-memory store starts empty on every run
-        store.bootstrap_tenant(tenant, admin, operator="dev-startup")
+    ) in (
+        settings.dev_tenants
+    ):  # dev convenience: a persistent SQLite file may already hold them from the last run
+        try:
+            store.bootstrap_tenant(tenant, admin, operator="dev-startup")
+        except Conflict:
+            pass
     verifier = TokenVerifier(
         issuer=settings.issuer,
         audience=settings.audience,
@@ -219,7 +238,7 @@ def bootstrap_tenant(settings: Settings, tenant_id: str, admin_subject: str, ope
     """Operator action: create a tenant and its first admin. Needs the admin connection; never reachable over HTTP."""
     if not settings.db_app_dsn or not settings.db_admin_dsn:
         raise ConfigError(
-            "Creating a tenant needs EVALRY_DB_APP_DSN and EVALRY_DB_ADMIN_DSN (a database, not dev memory)."
+            "Creating a tenant needs EVALRY_DB_APP_DSN and EVALRY_DB_ADMIN_DSN (a PostgreSQL database, not the dev SQLite file)."
         )
     if not _TENANT_ID.fullmatch(tenant_id):
         raise ConfigError("Tenant ids use lowercase letters, digits and hyphens, up to 63 characters.")
@@ -236,7 +255,8 @@ def main() -> None:
         settings = load_settings(os.environ)
         app = build_app(settings)
     except ConfigError as e:
-        print(e, file=sys.stderr)
+        log.error("invalid configuration", error=str(e))
+        log.flush()  # SystemExit follows; do not lose the record
         raise SystemExit(2) from e
     uvicorn.run(
         app, host=settings.host, port=settings.port, access_log=False

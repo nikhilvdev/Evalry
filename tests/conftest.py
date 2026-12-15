@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.db import migrate
 from evalry.storage.pgstore import PostgresBackend
+from evalry.storage.sqlite import SQLiteBackend
 from tests.helpers.api import Env
 
 PG_IMAGE = "postgres:16-alpine"
@@ -136,11 +137,18 @@ def pg_db(pg_server: PgServer) -> Iterator[PgDb]:
             c.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
 
 
-@pytest.fixture(params=["memory", "postgres"])
-def backend(request: pytest.FixtureRequest) -> Iterator[Backend]:
-    """The same isolation tests run against both storage backends."""
+@pytest.fixture(params=["memory", "sqlite", "postgres"])
+def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Backend]:
+    """The same isolation tests run against every storage backend."""
     if request.param == "memory":
         yield MemoryBackend()
+        return
+    if request.param == "sqlite":
+        lite = SQLiteBackend(tmp_path / "evalry.db")
+        try:
+            yield lite
+        finally:
+            lite.close()
         return
     db: PgDb = request.getfixturevalue("pg_db")
     pg = PostgresBackend(db.app_dsn, admin_dsn=db.admin_dsn)
