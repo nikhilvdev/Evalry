@@ -218,7 +218,7 @@ uv run evalry-api
 ```
 
 Configuration problems are all reported at once, and secrets are never printed. For local trials use `EVALRY_ENV=dev` with
-`EVALRY_OIDC_PUBLIC_KEY_FILE`, `EVALRY_DEV_TENANTS=acme:alice` and optionally `EVALRY_OBJECT_DIR`; dev keeps state in memory.
+`EVALRY_OIDC_PUBLIC_KEY_FILE`, `EVALRY_DEV_TENANTS=acme:alice` and optionally `EVALRY_OBJECT_DIR`; dev keeps state in a SQLite file (`./evalry.db`, or `EVALRY_DB_SQLITE`).
 
 | Variable | Meaning |
 | --- | --- |

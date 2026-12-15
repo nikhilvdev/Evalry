@@ -121,7 +121,7 @@ uv run evalry-api                                  # binds 127.0.0.1:8000 unless
 | `EVALRY_DB_ADMIN_DSN` | Admin connection, used only by `bootstrap-tenant` |
 | `EVALRY_GATE_KEY` | Signing key for gate decisions. Required in production |
 | `EVALRY_S3_BUCKET`, `EVALRY_S3_ACCESS_KEY`, `EVALRY_S3_SECRET_KEY`, `EVALRY_S3_ENDPOINT` | Object storage for run code. Required in staging and production; dev may use `EVALRY_OBJECT_DIR` instead |
-| dev only | `EVALRY_OIDC_PUBLIC_KEY_FILE` (a PEM instead of a JWKS URL), `EVALRY_DEV_TENANTS=acme:alice,...`, `EVALRY_AUDIT_FILE`. Without a database dev uses the in-memory store and a local audit file |
+| dev only | `EVALRY_OIDC_PUBLIC_KEY_FILE` (a PEM instead of a JWKS URL), `EVALRY_DEV_TENANTS=acme:alice,...`, `EVALRY_AUDIT_FILE`. `EVALRY_DB_SQLITE=path` picks the SQLite file; without any database dev defaults to `./evalry.db` (never allowed in staging or production) and a local audit file |
 
 Every configuration problem is reported at once, and secret values are never printed. Audit events go to one hash chain per
 tenant in the database; a database outage returns 503 without echoing the connection string.

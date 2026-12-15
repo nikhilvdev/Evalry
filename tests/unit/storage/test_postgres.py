@@ -1,38 +1,17 @@
 """Database-level guarantees, tested with raw SQL so they hold even if the Python layer has a bug."""
 
 import threading
-from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from evalry.gates.hard import GateDecision
-from evalry.schemas import GraderScore, RunRecord, SampleResult
 from evalry.storage import db as dbmod
 from evalry.storage.db import MigrationError, migrate
 from evalry.storage.pgstore import PostgresBackend, UnsafeConnection
 from tests.conftest import PgDb
-
-NOW = datetime(2026, 11, 10, 12, 30, 45, 123456, tzinfo=UTC)
-
-
-def run(run_id: str = "r1", composite: float = 0.30000000000000004) -> RunRecord:
-    return RunRecord(
-        run_id=run_id, suite_version="s1", started_at=NOW,
-        results=[SampleResult(
-            task_id="tâche-ü", task_hash="h", sample=0, generator_model="m", code="print('héllo')\n", composite=composite,
-            scores=[GraderScore(grader="tests", grader_version="2", score=1 / 3, evidence="é")], cost_usd=1e-7, seed=0,
-        )],
-    )  # fmt: skip
-
-
-def decision(decision_id: str = "d1", run_id: str = "r1") -> GateDecision:
-    return GateDecision(
-        decision_id=decision_id, gate="g", rule_hash="h", run_id=run_id, suite_version="s1", environment="production",
-        outcome="pass", reasons=[], waived=[], pass_rate=1.0, samples=1, actor="ci", decided_at=NOW, signature="sig",
-    )  # fmt: skip
+from tests.helpers.records import decision, run
 
 
 @pytest.fixture

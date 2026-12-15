@@ -10,7 +10,6 @@ put TLS in front of it.
 import hmac
 import json
 import os
-import sys
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -218,7 +217,8 @@ def main() -> None:
     try:
         s = load_settings(os.environ)
     except ConfigError as e:
-        print(e, file=sys.stderr)
+        log.error("invalid configuration", error=str(e))
+        log.flush()  # SystemExit follows; do not lose the record
         raise SystemExit(2) from e
     app = create_generator_app(
         AnthropicGenerator(s.model, s.rates),
