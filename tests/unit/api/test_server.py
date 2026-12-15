@@ -16,6 +16,7 @@ from evalry.api.server import main as server_main
 from evalry.cli import main as cli_main
 from evalry.schemas import GraderScore, RunRecord, SampleResult
 from evalry.storage.pgstore import PostgresBackend
+from evalry.storage.sqlite import SQLiteBackend
 from tests.conftest import PgDb
 
 ISS, AUD = "https://issuer.test", "evalry-api"
@@ -161,8 +162,9 @@ def test_dev_sqlite_keeps_tenants_across_restarts(key_file: Path, tmp_path: Path
         key_file, EVALRY_DB_SQLITE=str(tmp_path / "evalry.db"), EVALRY_AUDIT_FILE=str(tmp_path / "a.jsonl")
     )
     first, _ = build_stores(load_settings(env))
-    first.create_tenant("acme", "alice")  # type: ignore[attr-defined]
-    first.close()  # type: ignore[attr-defined]
+    assert isinstance(first, SQLiteBackend)
+    first.create_tenant("acme", "alice")
+    first.close()
     second, _ = build_stores(load_settings(env))
     assert second.is_tenant_admin("acme", "alice")
 
