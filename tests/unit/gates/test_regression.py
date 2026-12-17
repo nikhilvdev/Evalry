@@ -200,3 +200,40 @@ def test_a_retired_baseline_is_refused_by_the_decision_itself(tmp_path: Path) ->
     assert (
         not (tmp_path / "a.jsonl").exists() or AuditLog(tmp_path / "a.jsonl").events() == []
     )  # and nothing was recorded
+
+
+ADVISORY = RegressionGateRule(
+    name="smoke", suite_version="s1", baseline_id="b1", grader_version="2", threshold=0.05, advisory=True
+)
+
+
+def test_an_advisory_gate_reports_a_real_drop_as_a_warning_and_passes(tmp_path: Path) -> None:
+    d = gate(tmp_path, make_run("c", tasks(value=0.8)), rule=ADVISORY)
+    assert (d.outcome, d.reasons, d.advisory) == ("pass", [], True)
+    assert (
+        d.warnings
+        and d.warnings[0].startswith("advisory, would block: ")
+        and "dropped by -0.200" in d.warnings[0]
+    )
+    assert verify(d, KEY)
+
+
+def test_an_advisory_gate_decides_on_runs_too_small_for_a_real_gate_and_says_so(tmp_path: Path) -> None:
+    small = tasks(50)
+    d = gate(tmp_path, make_run("c", tasks(50, value=0.8)), base=make_run("base", small), rule=ADVISORY)
+    assert d.outcome == "pass" and d.delta and d.delta.n_tasks == 50
+    assert any("underpowered, so only a signal" in w for w in d.warnings)
+    assert any("would block" in w for w in d.warnings)  # the drop is still reported
+
+
+def test_an_advisory_gate_reports_runs_it_cannot_compare_instead_of_blocking(tmp_path: Path) -> None:
+    d = gate(tmp_path, make_run("c", tasks(), suite="s2"), rule=ADVISORY)
+    assert (d.outcome, d.delta) == ("pass", None) and "run is for suite 's2'" in d.warnings[0]
+
+
+def test_advisory_is_off_by_default_and_leaves_old_rule_hashes_and_decisions_unchanged(
+    tmp_path: Path,
+) -> None:
+    assert "advisory" not in RULE.model_dump(mode="json")
+    d = gate(tmp_path, make_run("c", tasks()))
+    assert d.advisory is False and "advisory" not in d.model_dump(mode="json")

@@ -9,6 +9,7 @@ warnings; only the declared primary metric gates.
 import hashlib
 import uuid
 from datetime import UTC, datetime
+from typing import ClassVar
 
 from pydantic import Field
 
@@ -21,7 +22,7 @@ from evalry.gates.hard import (
     _Frozen,
     finalize,
 )
-from evalry.schemas import RunRecord
+from evalry.schemas import OmitsWhenEmpty, RunRecord
 from evalry.scoring.compare import min_samples, paired_bootstrap, regression_gate
 
 MIN_SLICE_TASKS = 10  # a slice smaller than this gives an interval too wide to mean anything
@@ -32,7 +33,7 @@ class Underpowered(ValueError):
     """The runs are too small for a regression gate to decide (fewer than 100 tasks or 5 samples per task)."""
 
 
-class RegressionGateRule(_Frozen):
+class RegressionGateRule(_Frozen, OmitsWhenEmpty):
     """What a candidate run must not do relative to an approved baseline. Names the baseline, never "latest"."""
 
     name: str = Field(min_length=1)
@@ -55,6 +56,12 @@ class RegressionGateRule(_Frozen):
     seed: int = Field(
         default=0, description="Fixes the bootstrap, so the same two runs always give the same decision."
     )
+    advisory: bool = Field(
+        default=False,
+        description="Report a regression, an underpowered run or an incomparable pair as warnings and never block. "
+        "For runs too small to gate (smoke tier) or a metric not yet trusted to gate.",
+    )
+    OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = ("advisory",)  # keeps the rule_hash of existing rules
 
 
 def grader_task_means(record: RunRecord, grader: str, version: str) -> dict[str, float]:
@@ -186,7 +193,10 @@ def decide_regression(
         try:
             blocked = regression_gate(stat, rule.threshold, n_tasks=len(base_means), min_samples=samples)
         except ValueError as e:
-            raise Underpowered(str(e)) from e
+            if not rule.advisory:
+                raise Underpowered(str(e)) from e
+            blocked = stat.hi < -rule.threshold  # advisory still reports it, just without the size floor
+            warnings.append(f"underpowered, so only a signal: {e}")
         delta = RegressionDelta(
             mean=stat.mean,
             lo=stat.lo,
@@ -201,7 +211,11 @@ def decide_regression(
                 f"{100 * (1 - rule.alpha):g}% interval {stat.lo:+.3f} to {stat.hi:+.3f} lies entirely below "
                 f"-{rule.threshold:g}"
             )
-        warnings = _slice_warnings(base_means, cand_means, slices or {}, rule)
+        warnings += _slice_warnings(base_means, cand_means, slices or {}, rule)
+
+    if rule.advisory:  # never blocks: what would have blocked is reported as a warning
+        warnings = [f"advisory, would block: {r}" for r in reasons] + warnings
+        reasons = []
 
     decision = GateDecision(
         decision_id=uuid.uuid4().hex,
@@ -221,6 +235,7 @@ def decide_regression(
         baseline_id=baseline.baseline_id,
         delta=delta,
         warnings=warnings,
+        advisory=rule.advisory,
     )
     return finalize(
         decision, key=key, audit=audit, environment=environment, project_id=project_id, tenant_id=tenant_id

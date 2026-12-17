@@ -65,9 +65,26 @@ def gate_run(
     exceptions: list[GateException] | None = None,
     now: datetime | None = None,
 ) -> GateDecision:
-    """Gate a stored run. Needs the approver role, and every exception's named approver must hold it too."""
+    """Gate a stored run. Needs the approver role, and every exception's named approver must hold it too.
+
+    Once the tenant has registered any worker key, a held-out task counts as graded only if every one of its results carries a
+    valid signature from a registered, unrevoked worker (checked now, so a revoked worker stops counting). A tenant with no
+    keys has the record's own held-out list trusted, which production refuses for a gate that requires held-out tasks.
+    """
     scope.require(project_id, Action.APPROVE)
     record = scope.get_run(project_id, run_id)
+    unattested: frozenset[str] = frozenset()
+    if rule.require_held_out:
+        registry = scope.worker_registry()
+        if registry.enforced:
+            attested = registry.attested_held_out(record)
+            unattested = frozenset(record.held_out) - frozenset(attested)
+            record = record.model_copy(update={"held_out": attested})
+        elif environment == "production":
+            raise Conflict(
+                "A production gate that requires held-out tasks needs worker attestation, and your tenant has no worker "
+                "keys. A tenant admin registers each worker's public key (evalry worker-key-add, or PUT /v1/worker-keys/{worker_id})."
+            )
     for e in exceptions or []:
         if not scope.holds_at_least(project_id, e.approver, Role.APPROVER):
             audit.append(
@@ -110,7 +127,7 @@ def gate_run(
     decision = decide(
         record, rule, actor=scope.subject, environment=environment, project_id=project_id, tenant_id=scope.tenant_id,
         key=key, audit=audit, exceptions=exceptions, now=now, calibrated_judges=calibrated,
-        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out,
+        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out, unattested=unattested,
     )  # fmt: skip
     scope.put_decision(project_id, decision)
     return decision

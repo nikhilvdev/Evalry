@@ -19,6 +19,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
@@ -236,6 +237,41 @@ class PostgresBackend:
                 (tenant_id, project_id),
             ).fetchall()
         return [Retirement.model_validate(r[0]) for r in rows]
+
+    def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO worker_keys (tenant_id, worker_id, registered_at, worker_key) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (tenant_id, key.worker_id, key.registered_at, Jsonb(key.model_dump(mode="json"))),
+            ).rowcount == 1  # fmt: skip
+
+    def list_worker_keys(self, tenant_id: str) -> list[WorkerKey]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT worker_key FROM worker_keys WHERE tenant_id = %s ORDER BY worker_id COLLATE "C"',
+                (tenant_id,),
+            ).fetchall()
+        return [WorkerKey.model_validate(r[0]) for r in rows]
+
+    def put_worker_key_revocation(self, tenant_id: str, revocation: WorkerKeyRevocation) -> bool:
+        with self._tx(
+            tenant_id
+        ) as c:  # selects from worker_keys so an unknown key is False, not a foreign-key error
+            return c.execute(
+                "INSERT INTO worker_key_revocations (tenant_id, worker_id, revoked_at, revocation) "
+                "SELECT tenant_id, worker_id, %s, %s FROM worker_keys WHERE tenant_id = %s AND worker_id = %s "
+                "ON CONFLICT DO NOTHING",
+                (revocation.revoked_at, Jsonb(revocation.model_dump(mode="json")), tenant_id, revocation.worker_id),
+            ).rowcount == 1  # fmt: skip
+
+    def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                'SELECT revocation FROM worker_key_revocations WHERE tenant_id = %s ORDER BY worker_id COLLATE "C"',
+                (tenant_id,),
+            ).fetchall()
+        return [WorkerKeyRevocation.model_validate(r[0]) for r in rows]
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._tx(tenant_id) as c:

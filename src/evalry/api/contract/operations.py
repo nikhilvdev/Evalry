@@ -36,6 +36,14 @@ TAGS: list[dict[str, str]] = [
         "description": "Runs approved as the comparison point of regression gates, with who approved them and when.",
     },
     {
+        "name": "worker-keys",
+        "description": "The public keys of the workers a tenant trusts to vouch for held-out results. Tenant admins register and revoke them.",
+    },
+    {
+        "name": "audit",
+        "description": "The tenant's hash-chained audit log, exported as a signed bundle that can be checked offline.",
+    },
+    {
         "name": "datasets",
         "description": "Versioned datasets with provenance, splits, a review lifecycle and automatic quality checks. "
         "Held-out items are accepted but never returned.",
@@ -86,6 +94,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "retire_baseline": ("baselines", "Retire a baseline"),
     "list_baselines": ("baselines", "List baselines"),
     "get_baseline": ("baselines", "Get a baseline"),
+    "register_worker_key": ("worker-keys", "Register a worker's public key"),
+    "revoke_worker_key": ("worker-keys", "Revoke a worker's key"),
+    "list_worker_keys": ("worker-keys", "List worker keys"),
+    "get_worker_key": ("worker-keys", "Get a worker key"),
+    "export_audit": ("audit", "Export the audit chain"),
     "record_gate_decision": ("gates", "Record a gate decision"),
     "record_regression_decision": ("gates", "Record a regression gate decision"),
     "get_decision": ("gates", "Get a gate decision"),

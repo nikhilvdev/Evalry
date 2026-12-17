@@ -477,3 +477,52 @@ def test_the_held_out_flag_survives_the_durable_queue(db: PgDb) -> None:
         assert claimed is not None and claimed.held_out is (claimed.task_id == "h")
     finally:
         q.close()
+
+
+def test_a_tenant_over_its_cap_waits_across_projects_and_workers_and_other_tenants_are_not_held_up(
+    db: PgDb,
+) -> None:
+    roomy = ProjectLimits(max_concurrent=10)
+    limits = {("acme", "app"): roomy, ("acme", "web"): roomy, ("globex", "app"): roomy}
+    one, two = (
+        worker(db, limits=limits, tenant_max_concurrent=2),
+        worker(db, limits=limits, tenant_max_concurrent=2),
+    )
+    pg = PostgresBackend(db.app_dsn)
+    try:
+        pg.create_project("acme", "web")
+    finally:
+        pg.close()
+    try:
+        enqueue(db, job("a1"), job("a2"), job("w1", project="web"), job("g1", tenant="globex"))
+        taken = [
+            one.claim(),
+            two.claim(),
+            one.claim(),
+            two.claim(),
+        ]  # different workers, one shared count in the database
+        got = {j.task_id: j for j in taken if j}  # tenants are queued in no fixed order, so compare as a set
+        assert sorted(got) == ["a1", "a2", "g1"]  # acme is held at 2 whichever worker asks
+        assert one.claim() is None and two.claim() is None
+        waiting = one.get(next(j.key for j in one.jobs() if j.task_id == "w1"))
+        assert waiting.state is State.QUEUED  # queued, not failed
+        one.complete(got["a1"].key, result("a1"))  # an acme job finishing frees an acme slot
+        assert two.claim().task_id == "w1"  # type: ignore[union-attr]
+    finally:
+        one.close()
+        two.close()
+
+
+def test_a_cap_below_one_is_refused_before_connecting(db: PgDb) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        PostgresJobQueue(db.worker_dsn, tenant_max_concurrent=0)
+
+
+def test_the_worker_refuses_a_tenant_cap_below_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    replies = tmp_path / "r.json"
+    replies.write_text("{}")
+    monkeypatch.setenv("EVALRY_DB_WORKER_DSN", "host=127.0.0.1 port=1 dbname=none")  # never reached
+    assert main(["worker", "--once", "--replies", str(replies), "--tenant-max-concurrent", "0"]) == 2
+    assert "--tenant-max-concurrent must be at least 1" in capsys.readouterr().err

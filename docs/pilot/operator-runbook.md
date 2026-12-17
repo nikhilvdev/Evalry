@@ -149,6 +149,7 @@ uv run evalry worker --generator-url https://generator.internal:8001 --workers 4
 ```
 
 - `--workers N` is how many jobs run at once in this process. Each grading uses one or two containers (about 256 MB each).
+- **Tenant quota.** A tenant has at most 20 jobs running at once across all its projects and every worker (`--tenant-max-concurrent N` changes it; use the same value on every worker). Jobs over the cap stay `queued` and start as others finish; nothing is rejected, and other tenants are not held up. The per-project limit (4 by default) still applies inside it. The count is read from the database, so the cap holds across worker processes; give each worker the same flag, because each applies its own value when it claims.
 - Without `--generator-url`, `--replies file.json` runs scripted, recorded replies. That is how you rehearse without spending.
 - It polls the queue forever. `--once` runs until the queue is empty and exits, for tests.
 - Run it under a supervisor (systemd, for example) so it restarts. A job whose worker died is requeued when its lease expires.
@@ -228,12 +229,14 @@ which can happen after a worker crash. It never touches a job still inside its d
 | Watch for a worker that is stuck | a run that stays `running` with all jobs `queued`: check the worker is up and can reach Docker and the database |
 | Orphaned containers | `docker ps -a --filter name=evalry-`, then `evalry reap` |
 | Rotate the generator token | change it in `deploy/.env` and on the worker, restart both |
+| Rotate the signing key | set the new `EVALRY_GATE_KEY`, restart the API, and keep the old one in `EVALRY_GATE_KEYS_RETIRED` wherever `decision-verify` or `audit-verify` runs (docs/usage.md, Rotating the signing key) |
 | Add a person | `PUT /v1/projects/{p}/members/{subject}` as a project or tenant admin |
 | Remove a person | `DELETE` the same path. Revoking is audited |
 | Upgrade | pull, `uv sync`, `evalry migrate`, restart the API, then the workers. Migrations are forward-only |
 
 Logs are JSON lines on standard output with the tenant, project, run and job ids attached; prompts, replies, tokens and code
 are never in them. The audit log is append-only in Postgres.
+For an auditor, a tenant admin runs `evalry audit-export` and keeps the printed head elsewhere; `evalry audit-verify` checks the file offline (docs/usage.md, Audit evidence).
 
 ### Backups (stopgap)
 

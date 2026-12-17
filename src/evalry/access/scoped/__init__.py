@@ -4,6 +4,7 @@ Roles are checked at a single choke point (``ScopedBase._resolve``); each domain
 call each other, so a domain can be read, changed and tested on its own.
 """
 
+from evalry.access.scoped.audit import AuditMixin
 from evalry.access.scoped.base import ScopedBase
 from evalry.access.scoped.baselines import BaselinesMixin
 from evalry.access.scoped.datasets import DatasetsMixin
@@ -14,6 +15,7 @@ from evalry.access.scoped.monitoring import MonitoringMixin
 from evalry.access.scoped.projects import ProjectsMixin
 from evalry.access.scoped.runs import RunsMixin
 from evalry.access.scoped.suites import SuitesMixin
+from evalry.access.scoped.worker_keys import WorkerKeysMixin
 
 
 class ScopedStore(
@@ -21,6 +23,8 @@ class ScopedStore(
     RunsMixin,
     SuitesMixin,
     BaselinesMixin,
+    WorkerKeysMixin,
+    AuditMixin,
     DatasetsMixin,
     JudgesMixin,
     LabelingMixin,

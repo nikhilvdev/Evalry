@@ -1,17 +1,23 @@
 """Grade and sample: the engine steps shared by the CLI, suite runs and (later) scheduler jobs."""
 
 import hashlib
+import time
+
+from logquill import bind_context
 
 from evalry.agent.loop import AgentModel
 from evalry.generation.base import Generator, extract_code, generate_logged
 from evalry.graders.cache import GradeCache
 from evalry.graders.python_tests import DEFAULT_ISOLATION, Isolation, python_tests
 from evalry.judge.base import Judge, judge_logged
-from evalry.runner.sandbox import PYTHON_IMAGE, SEED
+from evalry.log import get_logger
+from evalry.runner.sandbox import PYTHON_IMAGE, SEED, host_load
 from evalry.scheduler.repo_engine import run_agent_sample, run_repo_sample
 from evalry.schemas import GraderScore, SampleResult, Task
 from evalry.scoring.stats import composite
 from evalry.tasks.repo import Files
+
+log = get_logger("engine")
 
 
 def grade(
@@ -31,13 +37,23 @@ def grade(
             f"Task {task.id!r} is {task.language}; only python is supported. Add a language profile first."
         )
     key = GradeCache.key(task, code, isolation)
+    began, cached = time.monotonic(), False
     if cache and (hit := cache.get(key)):
         score, hard_fail = hit
+        cached = True
     else:
-        score, hard_fail = python_tests(task, code, timeout_s=timeout_s, isolation=isolation)
+        with bind_context(task_id=task.id):  # the runner's own records then say which task they graded
+            score, hard_fail = python_tests(task, code, timeout_s=timeout_s, isolation=isolation)
         # A timeout depends on machine load, not just inputs, so it is never cached.
         if cache and not hard_fail:
             cache.put(key, score, hard_fail)
+    # One record per grade, by hash only (never code, tests or output): two runs of the same inputs that score differently
+    # can be told apart by cache hit, timing, host load and the sandbox records that share this task_id and run_id.
+    log.info(
+        "graded", task_id=task.id, sample=sample, score=score.score, hard_fail=hard_fail, cached=cached,
+        cache_key=key[:16], code_sha256=hashlib.sha256(code.encode()).hexdigest(), isolation=isolation,
+        image=PYTHON_IMAGE, seed=SEED, timeout_s=timeout_s, wall_s=round(time.monotonic() - began, 3), load_1m=host_load(),
+    )  # fmt: skip
     return SampleResult(
         task_id=task.id,
         task_hash=hashlib.sha256(task.model_dump_json().encode()).hexdigest(),

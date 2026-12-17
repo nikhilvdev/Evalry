@@ -23,6 +23,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
@@ -280,6 +281,27 @@ class SQLiteBackend:
     def list_retirements(self, tenant_id: str, project_id: str) -> list[Retirement]:
         return sorted(
             self._list(Retirement, tenant_id, project_id, "retirement"), key=lambda r: r.baseline_id
+        )
+
+    # Worker keys belong to the tenant, not a project, so they are stored with an empty project id.
+
+    def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
+        return self._put(tenant_id, "", "worker_key", key.worker_id, key)
+
+    def list_worker_keys(self, tenant_id: str) -> list[WorkerKey]:
+        return sorted(self._list(WorkerKey, tenant_id, "", "worker_key"), key=lambda k: k.worker_id)
+
+    def put_worker_key_revocation(self, tenant_id: str, revocation: WorkerKeyRevocation) -> bool:
+        with self._tx() as c:
+            if not self._has(c, tenant_id, "", "worker_key", "", revocation.worker_id):
+                return False
+            return self._add(
+                c, tenant_id, "", "worker_key_revocation", "", revocation.worker_id, _dump(revocation)
+            )
+
+    def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]:
+        return sorted(
+            self._list(WorkerKeyRevocation, tenant_id, "", "worker_key_revocation"), key=lambda r: r.worker_id
         )
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:

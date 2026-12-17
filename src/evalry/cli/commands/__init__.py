@@ -5,10 +5,12 @@ from collections.abc import Callable
 
 from evalry.cli.commands import (
     admin,
+    audit,
     baselines,
     compare,
     dataset_authoring,
     datasets,
+    decision,
     gate,
     grade,
     judge,
@@ -17,6 +19,7 @@ from evalry.cli.commands import (
     snapshot,
     suites,
     worker,
+    worker_keys,
 )
 from evalry.cli.common import Subparsers
 
@@ -26,7 +29,10 @@ COMMANDS: list[Callable[[Subparsers], None]] = [
     baselines.register,  # baseline-approve, baseline-retire, baseline-list
     compare.register,  # compare
     gate.register,  # gate
-    worker.register,  # worker
+    worker.register,  # worker, worker-keygen
+    worker_keys.register,  # worker-key-add, worker-key-revoke, worker-key-list
+    audit.register,  # audit-export, audit-verify
+    decision.register,  # decision-verify
     dataset_authoring.register,  # dataset-from-tasks, dataset-check, dataset-push, dataset-move
     datasets.register,  # dataset-validate
     node.register,  # node-check, reap

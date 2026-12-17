@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from evalry.api.routers import (
+    audit,
     baselines,
     datasets,
     gates,
@@ -13,6 +14,7 @@ from evalry.api.routers import (
     projects,
     runs,
     suites,
+    worker_keys,
 )
 
 ROUTERS: list[APIRouter] = [
@@ -21,6 +23,8 @@ ROUTERS: list[APIRouter] = [
     runs.router,
     suites.router,
     baselines.router,
+    worker_keys.router,
+    audit.router,
     datasets.router,
     judges.router,
     labeling.router,

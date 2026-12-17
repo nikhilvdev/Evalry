@@ -13,13 +13,14 @@ import psycopg
 from evalry.agent.remote import RemoteAgent
 from evalry.cli.common import ISOLATION_HELP, Subparsers
 from evalry.datasets.heldout import HeldOutTasks
+from evalry.gates.attestation import WorkerSigner, check_worker_id, new_keypair
 from evalry.generation.base import FakeGenerator, Generator
 from evalry.generation.remote import RemoteGenerator
 from evalry.graders.python_tests import DEFAULT_ISOLATION
 from evalry.judge.remote import RemoteJudge
 from evalry.runner.nodecheck import run_node_checks
 from evalry.runner.sandbox import reap_orphans
-from evalry.scheduler.jobs import Job
+from evalry.scheduler.jobs import DEFAULT_TENANT_CONCURRENCY, Job
 from evalry.scheduler.worker import sandbox_executor, work
 from evalry.schemas import Task
 from evalry.storage.objects import objects_from_env
@@ -53,6 +54,12 @@ def register(sub: Subparsers) -> None:
         help='JSON {"task_id": ["reply", ...]}; scripted fake generator (offline tests, local runs)',
     )
     wk.add_argument("--workers", type=int, default=1, help="jobs in flight at once in this process")
+    wk.add_argument(
+        "--tenant-max-concurrent",
+        type=int,
+        default=DEFAULT_TENANT_CONCURRENCY,
+        help="most jobs one tenant may have running at once across every worker; over it, its jobs wait in the queue",
+    )
     wk.add_argument("--timeout", type=float, default=10)
     wk.add_argument(
         "--isolation", choices=["rpc", "inprocess"], default=DEFAULT_ISOLATION, help=ISOLATION_HELP
@@ -65,6 +72,47 @@ def register(sub: Subparsers) -> None:
     wk.add_argument("--once", action="store_true", help="exit when no job is runnable instead of polling")
     wk.add_argument("--poll", type=float, default=2.0, help="seconds to wait when the queue is empty")
     wk.set_defaults(handler=worker)
+    kg = sub.add_parser(
+        "worker-keygen",
+        help="make an Ed25519 key for one worker: the private key stays on the worker, a tenant admin registers the public key (worker-key-add)",
+    )
+    kg.add_argument(
+        "worker_id",
+        help="1 to 64 letters, digits, dots, dashes or underscores; the id the worker signs under (EVALRY_WORKER_ID)",
+    )
+    kg.add_argument(
+        "--private-out", type=Path, required=True, help="where the worker keeps its private key (mode 0600)"
+    )
+    kg.add_argument(
+        "--public-out",
+        type=Path,
+        required=True,
+        help="where to write the public key to register with worker-key-add",
+    )
+    kg.set_defaults(handler=worker_keygen)
+
+
+def worker_keygen(args: argparse.Namespace) -> int:
+    """Exit 0 when both files were written, 2 on bad input. Refuses to overwrite: replacing a key silently would orphan the
+    results the old one signed."""
+    try:
+        check_worker_id(args.worker_id)
+        for path in (args.private_out, args.public_out):
+            if path.exists():
+                raise ValueError(f"{path} already exists. Rotate by making a key for a new worker id.")
+        private, public = new_keypair()
+        fd = os.open(args.private_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(private)
+        args.public_out.write_bytes(public)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(
+        f"wrote {args.private_out} (keep on the worker) and {args.public_out}. Register it with: "
+        f"evalry worker-key-add {args.worker_id} --api URL --public-key {args.public_out}"
+    )
+    return 0
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -96,12 +144,28 @@ def worker(args: argparse.Namespace) -> int:
     if args.judge_url and not judge_token:
         print("error: set EVALRY_JUDGE_TOKEN to the judge service token.", file=sys.stderr)
         return 2
+    if args.tenant_max_concurrent < 1:
+        print("error: --tenant-max-concurrent must be at least 1.", file=sys.stderr)
+        return 2
     if args.judge_weight < 0:
         print("error: --judge-weight must be 0 or more.", file=sys.stderr)
         return 2
+    signer = None
+    key_file = os.environ.get("EVALRY_WORKER_KEY_FILE")
+    if (
+        key_file
+    ):  # attests the held-out results this worker grades; the API must have this worker's public key
+        try:
+            signer = WorkerSigner(os.environ.get("EVALRY_WORKER_ID", ""), Path(key_file).read_bytes())
+        except (OSError, ValueError) as e:
+            print(
+                f"error: worker key: {e} Set EVALRY_WORKER_ID and EVALRY_WORKER_KEY_FILE (evalry worker-keygen).",
+                file=sys.stderr,
+            )
+            return 2
     try:
         replies = json.loads(args.replies.read_text()) if args.replies else {}
-        queue = PostgresJobQueue(dsn)
+        queue = PostgresJobQueue(dsn, tenant_max_concurrent=args.tenant_max_concurrent)
         backend = PostgresBackend(dsn)  # reads held-out items, which only worker roles can
         make_generator: Callable[[Task, int], Generator] = (
             (lambda t, i: RemoteGenerator(args.generator_url, token, sensitivity=t.sensitivity))
@@ -162,7 +226,7 @@ def worker(args: argparse.Namespace) -> int:
     try:
         reap_orphans()  # a worker that died earlier may have left containers behind
         while True:
-            done = work(queue, task_for, execute, workers=args.workers)
+            done = work(queue, task_for, execute, workers=args.workers, signer=signer)
             if args.once:
                 return 0
             if done == 0:

@@ -172,3 +172,24 @@ def test_file_sink_still_works_unchanged(tmp_path: Path) -> None:
     a = AuditLog(tmp_path / "a.jsonl")
     add(a, "acme", 2)
     assert [e.seq for e in a.events()] == [0, 1] and a.verify() == []
+
+
+def test_a_tenants_chain_read_back_from_the_database_exports_and_verifies_offline(audit: AuditLog) -> None:
+    from datetime import UTC, datetime
+
+    from evalry.audit.export import AuditExport, build_export, verify_export
+
+    add(audit, "acme", 3)
+    add(audit, "globex", 2)
+    bundle = build_export(
+        "acme",
+        audit.events("acme"),
+        exported_by="admin",
+        exported_at=datetime(2026, 12, 1, tzinfo=UTC),
+        key=b"k",
+    )
+    assert bundle.count == 3 and {e.tenant_id for e in bundle.events} == {
+        "acme"
+    }  # globex's chain is not in it
+    on_disk = AuditExport.model_validate_json(bundle.model_dump_json())  # what an auditor receives
+    assert verify_export(on_disk, keys=[b"k"], expected_head=audit.head("acme")) == []

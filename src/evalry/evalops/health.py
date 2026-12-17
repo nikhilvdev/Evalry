@@ -139,11 +139,13 @@ class RegressionDecisionHealth(_Strict):
     hi: float | None
     n_tasks: int | None
     warnings: int
+    advisory: bool = False  # an advisory gate never blocks, so its "pass" is not a gated pass
 
 
 class RegressionHealth(_Strict):
     decisions: int = 0
     blocked: int = 0
+    advisory: int = 0  # decisions that could not block; they are in `decisions` but never in `blocked`
     recent: list[RegressionDecisionHealth] = []
 
 
@@ -348,6 +350,7 @@ def _regression(decisions: list[GateDecision]) -> tuple[RegressionHealth, list[I
             decision_id=d.decision_id, run_id=d.run_id, baseline_id=d.baseline_id or "", outcome=d.outcome,
             decided_at=d.decided_at, mean=d.delta.mean if d.delta else None, lo=d.delta.lo if d.delta else None,
             hi=d.delta.hi if d.delta else None, n_tasks=d.delta.n_tasks if d.delta else None, warnings=len(d.warnings),
+            advisory=d.advisory,
         )
         for d in regs[:RECENT_DECISIONS]
     ]  # fmt: skip
@@ -359,14 +362,21 @@ def _regression(decisions: list[GateDecision]) -> tuple[RegressionHealth, list[I
             f"{regs[0].reasons[0] if regs[0].reasons else 'no reason recorded'}",
         ))  # fmt: skip
     if regs and regs[0].warnings:
+        latest = regs[0]
+        would_block = latest.advisory and latest.warnings[0].startswith("advisory, would block")
         issues.append(Issue(
-            severity="info", area="regression",
-            message=f"The latest regression gate decision carries {len(regs[0].warnings)} slice warnings: "
-            f"{regs[0].warnings[0]}",
+            severity="warning" if would_block else "info", area="regression",
+            message=(
+                f"The latest regression gate decision is advisory (it never blocks) and carries {len(latest.warnings)} "
+                f"warnings: {latest.warnings[0]}"
+                if latest.advisory
+                else f"The latest regression gate decision carries {len(latest.warnings)} slice warnings: {latest.warnings[0]}"
+            ),
         ))  # fmt: skip
     return RegressionHealth(
-        decisions=len(regs), blocked=sum(d.outcome == "block" for d in regs), recent=recent
-    ), issues
+        decisions=len(regs), blocked=sum(d.outcome == "block" for d in regs),
+        advisory=sum(d.advisory for d in regs), recent=recent,
+    ), issues  # fmt: skip
 
 
 def _datasets(facts: list[DatasetFacts], now: datetime) -> tuple[DatasetsHealth, list[Issue]]:
@@ -744,7 +754,7 @@ def render_text(h: EvalHealth) -> str:
         f"  suite coverage      {h.coverage.tasks} tasks; regression-gate ready: {h.coverage.regression_gate_ready}",
         f"  gate decisions      {h.gates.decisions} ({h.gates.blocked} blocked; {_pct(h.gates.confirmed_real_rate)} stood after dispute)",
         f"  baselines           {h.baselines.total} approved ({h.baselines.retired} retired), {h.baselines.for_latest_suite} in use for the latest suite",
-        f"  regression gates    {h.regression.decisions} decisions ({h.regression.blocked} blocked)",
+        f"  regression gates    {h.regression.decisions} decisions ({h.regression.blocked} blocked, {h.regression.advisory} advisory)",
         (
             f"  datasets            {h.datasets.approved} approved, {h.datasets.in_review} in review, {h.datasets.draft} draft; "
             f"{h.datasets.waiting_validation} waiting on validation"
@@ -778,7 +788,7 @@ def render_html(h: EvalHealth) -> str:
         ("Saturated tasks", _pct(h.saturation.saturated_share), f"{h.saturation.tasks} tasks in {h.saturation.suite_version}"),
         ("Gate blocks that stood", _pct(h.gates.confirmed_real_rate), f"{h.gates.blocked} blocks, {h.gates.overturned} overturned"),
         ("Baselines", str(h.baselines.total), f"{h.baselines.for_latest_suite} in use for the latest suite, {h.baselines.retired} retired"),
-        ("Regression gates", str(h.regression.decisions), f"{h.regression.blocked} blocked"),
+        ("Regression gates", str(h.regression.decisions), f"{h.regression.blocked} blocked, {h.regression.advisory} advisory"),
         ("Approved datasets", str(h.datasets.approved), f"{h.datasets.waiting_validation} waiting on validation"),
         ("Total spend", f"${h.total_cost_usd:.2f}", f"{h.runs} runs"),
     ]  # fmt: skip
@@ -814,7 +824,7 @@ def render_html(h: EvalHealth) -> str:
         for b in h.baselines.items
     )
     regressions = "".join(
-        f"<tr><td>{e(r.run_id[:12])}</td><td>{e(r.baseline_id)}</td><td>{e(r.outcome)}</td>"
+        f"<tr><td>{e(r.run_id[:12])}</td><td>{e(r.baseline_id)}</td><td>{e(r.outcome)}{' (advisory, cannot block)' if r.advisory else ''}</td>"
         f"<td>{'n/a' if r.mean is None else f'{r.mean:+.3f} ({r.lo:+.3f} to {r.hi:+.3f})'}</td><td>{r.warnings}</td></tr>"
         for r in h.regression.recent
     )

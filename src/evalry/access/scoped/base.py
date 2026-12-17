@@ -49,6 +49,15 @@ class ScopedBase:
         held = self._b.member_role(self._p.tenant_id, project_id, subject)
         return held is not None and held >= role
 
+    def _require_tenant_admin(self, what: str, target: str, can: str, because: str) -> None:
+        """Tenant-wide settings belong to the tenant admin. A refusal is audited, naming ``what`` was tried on ``target``."""
+        if not self._b.is_tenant_admin(self._p.tenant_id, self._p.subject):
+            self._s._audit.append(
+                self._p.subject, "access.denied", target, source="access", tenant_id=self._p.tenant_id,
+                details={"action": what, "why": f"only tenant admins {can}"},
+            )  # fmt: skip
+            raise PermissionDenied(f"Only tenant admins can {can}, {because}. Ask a tenant admin.")
+
     # -- the choke point -------------------------------------------------------------------------------------------
 
     def role_of(self, project_id: str) -> Role | None:
