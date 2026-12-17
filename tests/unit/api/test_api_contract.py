@@ -79,7 +79,7 @@ def test_schema_names_are_unique_and_old_list_types_are_gone() -> None:
 
 PAGED = {
     "listRuns", "listSuites", "listDatasets", "listDatasetVersions", "listDatasetItems", "getDatasetHistory",
-    "listCalibrations", "listDisputes", "listIncidents", "listBaselines",
+    "listCalibrations", "listDisputes", "listIncidents", "listBaselines", "listWorkerKeys",
 }  # fmt: skip
 BOUNDED_ARRAYS = {
     "exportLabels"

@@ -1940,6 +1940,497 @@
         ]
       }
     },
+    "/v1/worker-keys/{worker_id}": {
+      "put": {
+        "summary": "Register a worker's public key",
+        "description": "Register a worker's public key (tenant admin). From then on a held-out result counts for this tenant's gates only if a\nregistered, unrevoked worker signed it, and a gate that requires held-out tasks can run in production. A worker id is\nused once: the same key again is a safe retry, and a different key under a used id is a conflict (rotate with a new id).",
+        "operationId": "registerWorkerKey",
+        "parameters": [
+          {
+            "name": "worker_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$",
+              "title": "Worker Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerKeyView"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The identical version already existed: nothing changed. Safe to retry a PUT."
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already exists or its state does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "worker-keys"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "summary": "Get a worker key",
+        "operationId": "getWorkerKey",
+        "parameters": [
+          {
+            "name": "worker_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$",
+              "title": "Worker Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerKeyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "worker-keys"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/worker-keys/{worker_id}/revocation": {
+      "put": {
+        "summary": "Revoke a worker's key",
+        "description": "Revoke a worker key (tenant admin): results it signed stop counting at the next gate decision. This cannot be undone;\nregister a new key under a new worker id instead. The same request again is a safe retry; a different reason is a conflict.",
+        "operationId": "revokeWorkerKey",
+        "parameters": [
+          {
+            "name": "worker_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$",
+              "title": "Worker Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeWorkerKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerKeyView"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The identical version already existed: nothing changed. Safe to retry a PUT."
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already exists or its state does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "worker-keys"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/worker-keys": {
+      "get": {
+        "summary": "List worker keys",
+        "description": "Every key the tenant registered, revoked ones included (tenant admin).",
+        "operationId": "listWorkerKeys",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Items per page, 1 to 200 (default 50).",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Items per page, 1 to 200 (default 50)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page. Omit it for the first page.",
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page. Omit it for the first page."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerKeyPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The cursor is not valid; start again without one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "worker-keys"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/audit/export": {
+      "get": {
+        "summary": "Export the audit chain",
+        "description": "The tenant's whole audit chain from its first event (tenant admin), signed with the server's key when it has one.\nCheck it offline with `evalry audit-verify`; keep the `head` somewhere the database's writers cannot reach to catch events\ncut off the end later. The export itself is recorded in the chain, so the next export shows who took this one.",
+        "operationId": "exportAudit",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The access token is missing, invalid or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role on this project does not allow this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `problems` lists each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "audit"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/projects/{project_id}/datasets": {
       "get": {
         "summary": "List datasets",
@@ -5897,6 +6388,141 @@
         "title": "AgentSpec",
         "description": "Limits for a tier 4 task; reaching one ends the run and is recorded as a failure category."
       },
+      "AuditEvent": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seq"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ts"
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Actor"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Action",
+            "description": "Dotted verb, e.g. run.submitted, gate.approved."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Target"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Source",
+            "description": "Where the action came from: cli, api, worker."
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "details": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Details",
+            "default": {}
+          },
+          "prev_hash": {
+            "type": "string",
+            "title": "Prev Hash"
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "ts",
+          "actor",
+          "action",
+          "target",
+          "source",
+          "prev_hash"
+        ],
+        "title": "AuditEvent"
+      },
+      "AuditExport": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Exported At"
+          },
+          "exported_by": {
+            "type": "string",
+            "title": "Exported By"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "head": {
+            "type": "string",
+            "title": "Head"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "signature": {
+            "type": "string",
+            "title": "Signature",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "exported_at",
+          "exported_by",
+          "count",
+          "head",
+          "events"
+        ],
+        "title": "AuditExport"
+      },
       "BaselineHealth": {
         "properties": {
           "baseline_id": {
@@ -8727,6 +9353,23 @@
         "title": "Retirement",
         "description": "The end of a baseline's use: who retired it, when and why. Immutable like the baseline it points at, which it never edits.\n\nA retired baseline can no longer back a regression gate. Decisions already made against it stay as signed; they are not\nundone. There is no un-retiring: approve a new baseline from a recent run instead."
       },
+      "RevokeWorkerKeyRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why the key stops being trusted; recorded with who and when."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RevokeWorkerKeyRequest"
+      },
       "RunCost": {
         "properties": {
           "run_id": {
@@ -9928,6 +10571,143 @@
         "title": "WorkerAttestation",
         "description": "A worker's Ed25519 signature over one held-out result, so the control plane need not trust the stored record (plan §5).\nIt binds the result to the run, the dataset and the worker; ``evalry.gates.attestation`` builds and checks it."
       },
+      "WorkerKeyPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerKeyView"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass this as `cursor` to get the next page; null on the last page."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "WorkerKeyPage"
+      },
+      "WorkerKeyRequest": {
+        "properties": {
+          "public_key": {
+            "type": "string",
+            "title": "Public Key",
+            "description": "The worker's Ed25519 public key as PEM (the .pem file `evalry worker-keygen` writes). Never the private key."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "description": "Which worker or machine this is.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "public_key"
+        ],
+        "title": "WorkerKeyRequest"
+      },
+      "WorkerKeyRevocation": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "title": "Worker Id"
+          },
+          "revoked_by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Revoked By"
+          },
+          "revoked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Revoked At"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "worker_id",
+          "revoked_by",
+          "revoked_at",
+          "reason"
+        ],
+        "title": "WorkerKeyRevocation",
+        "description": "The end of a worker key: who revoked it, when and why. Happens once and has no undo; register a new key under a new\nworker id instead."
+      },
+      "WorkerKeyView": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "title": "Worker Id"
+          },
+          "public_key": {
+            "type": "string",
+            "title": "Public Key",
+            "description": "PEM, Ed25519. The private half stays on the worker."
+          },
+          "registered_by": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Registered By"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Registered At"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          },
+          "revocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerKeyRevocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once the key is revoked. Results it signed stop counting at the next gate decision."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "worker_id",
+          "public_key",
+          "registered_by",
+          "registered_at"
+        ],
+        "title": "WorkerKeyView",
+        "description": "A registered key as the API shows it: the registration, and the revocation once there is one."
+      },
       "Problem": {
         "properties": {
           "field": {
@@ -10008,6 +10788,14 @@
     {
       "name": "baselines",
       "description": "Runs approved as the comparison point of regression gates, with who approved them and when."
+    },
+    {
+      "name": "worker-keys",
+      "description": "The public keys of the workers a tenant trusts to vouch for held-out results. Tenant admins register and revoke them."
+    },
+    {
+      "name": "audit",
+      "description": "The tenant's hash-chained audit log, exported as a signed bundle that can be checked offline."
     },
     {
       "name": "datasets",

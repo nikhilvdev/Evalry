@@ -20,7 +20,6 @@ from evalry.access.errors import Conflict
 from evalry.api.app import create_app
 from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
 from evalry.audit.chain import AuditLog
-from evalry.gates.attestation import WorkerKeys
 from evalry.gates.hard import Environment
 from evalry.log import get_logger
 from evalry.scheduler.jobs import JobQueue, JobStore
@@ -60,7 +59,6 @@ class Settings:
     s3_endpoint: str | None = None
     s3_keys: tuple[str, str] | None = None
     sqlite_path: Path | None = None
-    worker_keys_dir: Path | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -117,11 +115,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     if bucket and not (access_key and secret_key):
         problems.append("EVALRY_S3_ACCESS_KEY and EVALRY_S3_SECRET_KEY are required with EVALRY_S3_BUCKET.")
 
-    keys_dir = get("EVALRY_WORKER_KEYS_DIR")  # public keys of workers allowed to attest held-out results
-    if keys_dir and not Path(keys_dir).is_dir():
-        problems.append(
-            "EVALRY_WORKER_KEYS_DIR must be an existing directory of <worker_id>.pem public keys."
-        )
     gate_key = get("EVALRY_GATE_KEY")
     if environment == "production" and not gate_key:
         problems.append("EVALRY_GATE_KEY is required in production: gate decisions must be signed.")
@@ -165,7 +158,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         s3_endpoint=get("EVALRY_S3_ENDPOINT"),
         s3_keys=(access_key, secret_key) if bucket and access_key and secret_key else None,
         sqlite_path=Path(sqlite) if sqlite else None,
-        worker_keys_dir=Path(keys_dir) if keys_dir else None,
     )
 
 
@@ -239,7 +231,6 @@ def build_app(settings: Settings) -> FastAPI:
         verifier=verifier,
         environment=settings.environment,
         gate_key=settings.gate_key,
-        worker_keys=WorkerKeys(settings.worker_keys_dir) if settings.worker_keys_dir else None,
     )
 
 

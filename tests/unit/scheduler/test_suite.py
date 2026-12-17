@@ -5,6 +5,7 @@ import pytest
 
 from evalry.cli import main
 from evalry.generation.base import FakeGenerator
+from evalry.log import get_logger
 from evalry.scheduler.suite import load_suite, run_suite, summarize
 from evalry.schemas import RunRecord, Task
 from tests.helpers.paths import GOLDEN
@@ -94,6 +95,7 @@ def test_log_records_carry_run_context(capfd: pytest.CaptureFixture[str]) -> Non
     run_suite(
         load_suite(SUITE)[:1], lambda t, i: FakeGenerator([DOUBLE]), samples=1, suite_version="ctx-suite"
     )
+    get_logger("test").flush()  # LogQuill writes asynchronously
     out = capfd.readouterr().out
     assert '"suite_version":"ctx-suite"' in out and '"run_id":' in out
 

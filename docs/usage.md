@@ -150,14 +150,17 @@ refused with `409` (there is nothing to require), and an uploaded run (`POST /ru
 a worker that read the items can vouch for it, so use a queued run of a suite built with the `held_out` split.
 
 **Worker attestation.** The run record is assembled by the API, so by itself it cannot prove a worker graded a held-out task.
-Give each worker its own key: `evalry worker-keygen w1 --private-out w1.key --public-out keys/w1.pem`. The private key stays on
-the worker (`EVALRY_WORKER_ID=w1`, `EVALRY_WORKER_KEY_FILE=w1.key`), which then signs every held-out result it grades. Put the
-public keys in one directory and point the API at it with `EVALRY_WORKER_KEYS_DIR`. With that set, a held-out task counts as
-graded only if **every** result of it carries a valid signature from a registered worker, checked at each gate decision; the
-signature covers the worker, run, dataset, task, sample, code and scores, so it cannot be moved to another run or edited.
-Delete a worker's `.pem` to revoke it (its past results stop counting at the next decision), and rotate by registering a new
-worker id before removing the old one. In `production` a gate with `require_held_out` is refused with `409` unless the API has
-worker keys; elsewhere, with no keys, the record's own held-out list is still trusted.
+Give each worker its own key: `evalry worker-keygen w1 --private-out w1.key --public-out w1.pem`. The private key stays on
+the worker (`EVALRY_WORKER_ID=w1`, `EVALRY_WORKER_KEY_FILE=w1.key`), which then signs every held-out result it grades. A
+tenant admin registers the public key with `evalry worker-key-add w1 --api URL --public-key w1.pem` (or
+`PUT /v1/worker-keys/w1`); the registry is per tenant, kept in the database, and every change is in the tenant's audit chain.
+From the first registered key on, a held-out task counts as graded only if **every** result of it carries a valid signature
+from a registered, unrevoked worker, checked at each gate decision; the signature covers the worker, run, dataset, task,
+sample, code and scores, so it cannot be moved to another run or edited. `evalry worker-key-revoke w1 --reason ...` revokes a
+worker for good (its past results stop counting at the next decision; revoking the last key does not switch the check off).
+To rotate, register a new worker id before revoking the old one. `evalry worker-key-list` shows the keys. In `production` a
+gate with `require_held_out` is refused with `409` unless the tenant has registered a worker key; elsewhere, with no keys,
+the record's own held-out list is still trusted.
 
 The local `evalry gate` has no registry, so it refuses a rule that pins a dataset.
 
@@ -235,7 +238,8 @@ Configuration problems are all reported at once, and secrets are never printed. 
 | `EVALRY_ENV` | `dev`, `staging`, `production`. Only production records official gate decisions |
 | `EVALRY_OIDC_ISSUER`, `_AUDIENCE`, `_JWKS_URL` | Token verification (RS256/ES256). `EVALRY_TENANT_CLAIM` names the tenant claim (default `tenant_id`) |
 | `EVALRY_DB_APP_DSN`, `EVALRY_DB_ADMIN_DSN` | Postgres as `evalry_app`; admin only for `bootstrap-tenant` |
-| `EVALRY_GATE_KEY` | Signs gate decisions; required in production |
+| `EVALRY_GATE_KEY` | Signs gate decisions and audit exports; required in production. Rotate as described under Audit evidence |
+| `EVALRY_GATE_KEYS_RETIRED` | Read by `decision-verify` and `audit-verify`, not by the server: comma-separated keys the server used to sign with |
 | `EVALRY_S3_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`, `_ENDPOINT` | Object storage for run code; required in staging and production |
 | `EVALRY_HOST`, `EVALRY_PORT` | Bind address (default `127.0.0.1:8000`). Put TLS and a body-size limit in front |
 
@@ -260,6 +264,22 @@ Every call except `/healthz` needs `Authorization: Bearer <OIDC token>`; the ten
 | `GET /v1/projects/{p}/runs`, `.../runs/{id}` | viewer | List and read runs |
 | `POST /v1/projects/{p}/runs/{id}/gate` `{"rule": {...}, "exceptions": [...]}` | approver | Record a signed gate decision |
 | `GET /v1/projects/{p}/decisions/{id}` | viewer | Read a decision |
+| `GET /v1/audit/export` | tenant admin | The tenant's whole audit chain as a signed bundle (see below) |
+
+**Audit evidence.** `evalry audit-export --api URL --out audit.json` (tenant admin) saves the tenant's whole hash-chained audit log,
+signed with the server's `EVALRY_GATE_KEY`, and records who took it. It refuses to overwrite a file. Anyone can then check it with
+no database or API: `EVALRY_GATE_KEY=... evalry audit-verify audit.json --expected-head <head>` (exit 0 intact, 1 problems, 2
+unreadable). The chain's hashes catch an edited or removed event; the signature also catches a chain rebuilt by someone who can
+write the database; and the `head` printed at export, kept somewhere the database's writers cannot reach, catches events cut off the
+end later. Without the key the signature is reported as not checked. The export needs PostgreSQL (one chain per tenant): a server on
+the local file log shares one chain across tenants, so it answers 409 rather than include another tenant's events.
+
+**Rotating the signing key.** The server signs with one key, `EVALRY_GATE_KEY`, so changing it alone would make every earlier
+signature fail. To rotate: set the new key on the API and restart it, and on every machine that verifies, keep the old key in
+`EVALRY_GATE_KEYS_RETIRED` (comma-separated, oldest last). `evalry decision-verify decision.json` (the JSON that
+`GET .../decisions/{id}` returns) and `evalry audit-verify` try the current key first and say which one signed ("signed with retired key #1").
+Drop a retired key only when nothing signed with it needs checking any more: from then on those signatures fail. A leaked key
+must be rotated and *removed* from the retired list, accepting that its signatures stop verifying.
 
 Errors are always JSON `{"error": "..."}` saying what happened and what to do, with one extra field on 422, `problems`: a list
 of `{"field", "message"}`. Error responses never contain the values you sent. 401 sign in again, 403 role too low, 404 not found

@@ -10,12 +10,14 @@ import hmac
 import json
 import os
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from evalry.audit.chain import AuditLog
+from evalry.gates.keys import first_match
 from evalry.schemas import DatasetRef, OmitsWhenEmpty, RunRecord
 
 Environment = Literal["dev", "staging", "production"]
@@ -165,6 +167,11 @@ def verify(decision: GateDecision, key: bytes) -> bool:
     return hmac.compare_digest(decision.signature, expected)
 
 
+def signed_by(decision: GateDecision, keys: Sequence[bytes]) -> int | None:
+    """Which of ``keys`` (current first, then retired) signed the decision, or None if none did or it is unsigned."""
+    return first_match(keys, lambda k: bool(decision.signature) and verify(decision, k))
+
+
 def finalize(
     decision: GateDecision,
     *,
@@ -275,7 +282,8 @@ def decide(
             reasons.append(
                 f"held-out tasks required by the gate have results without a valid worker signature, so they do not count: "
                 f"{unsigned}. The worker had no key, its signature does not match, or its key is not registered or was "
-                "revoked. Check EVALRY_WORKER_ID and EVALRY_WORKER_KEY_FILE on the worker and the API's EVALRY_WORKER_KEYS_DIR."
+                "revoked. Check EVALRY_WORKER_ID and EVALRY_WORKER_KEY_FILE on the worker, and that a tenant admin registered "
+                "its public key (GET /v1/worker-keys)."
             )
         # Distinct sample numbers, so one result repeated in a record cannot stand in for several samples.
         seen = {(r.task_id, r.sample) for r in record.results}

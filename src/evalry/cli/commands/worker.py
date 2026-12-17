@@ -20,7 +20,7 @@ from evalry.graders.python_tests import DEFAULT_ISOLATION
 from evalry.judge.remote import RemoteJudge
 from evalry.runner.nodecheck import run_node_checks
 from evalry.runner.sandbox import reap_orphans
-from evalry.scheduler.jobs import Job
+from evalry.scheduler.jobs import DEFAULT_TENANT_CONCURRENCY, Job
 from evalry.scheduler.worker import sandbox_executor, work
 from evalry.schemas import Task
 from evalry.storage.objects import objects_from_env
@@ -54,6 +54,12 @@ def register(sub: Subparsers) -> None:
         help='JSON {"task_id": ["reply", ...]}; scripted fake generator (offline tests, local runs)',
     )
     wk.add_argument("--workers", type=int, default=1, help="jobs in flight at once in this process")
+    wk.add_argument(
+        "--tenant-max-concurrent",
+        type=int,
+        default=DEFAULT_TENANT_CONCURRENCY,
+        help="most jobs one tenant may have running at once across every worker; over it, its jobs wait in the queue",
+    )
     wk.add_argument("--timeout", type=float, default=10)
     wk.add_argument(
         "--isolation", choices=["rpc", "inprocess"], default=DEFAULT_ISOLATION, help=ISOLATION_HELP
@@ -68,11 +74,11 @@ def register(sub: Subparsers) -> None:
     wk.set_defaults(handler=worker)
     kg = sub.add_parser(
         "worker-keygen",
-        help="make an Ed25519 key for one worker: the private key stays on the worker, the public key goes to the API's keys dir",
+        help="make an Ed25519 key for one worker: the private key stays on the worker, a tenant admin registers the public key (worker-key-add)",
     )
     kg.add_argument(
         "worker_id",
-        help="1 to 64 letters, digits, dots, dashes or underscores; names <id>.pem in the keys dir",
+        help="1 to 64 letters, digits, dots, dashes or underscores; the id the worker signs under (EVALRY_WORKER_ID)",
     )
     kg.add_argument(
         "--private-out", type=Path, required=True, help="where the worker keeps its private key (mode 0600)"
@@ -81,7 +87,7 @@ def register(sub: Subparsers) -> None:
         "--public-out",
         type=Path,
         required=True,
-        help="where to write the public key, e.g. <keys dir>/<id>.pem",
+        help="where to write the public key to register with worker-key-add",
     )
     kg.set_defaults(handler=worker_keygen)
 
@@ -102,7 +108,10 @@ def worker_keygen(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    print(f"wrote {args.private_out} (keep on the worker) and {args.public_out} (give to the API)")
+    print(
+        f"wrote {args.private_out} (keep on the worker) and {args.public_out}. Register it with: "
+        f"evalry worker-key-add {args.worker_id} --api URL --public-key {args.public_out}"
+    )
     return 0
 
 
@@ -135,6 +144,9 @@ def worker(args: argparse.Namespace) -> int:
     if args.judge_url and not judge_token:
         print("error: set EVALRY_JUDGE_TOKEN to the judge service token.", file=sys.stderr)
         return 2
+    if args.tenant_max_concurrent < 1:
+        print("error: --tenant-max-concurrent must be at least 1.", file=sys.stderr)
+        return 2
     if args.judge_weight < 0:
         print("error: --judge-weight must be 0 or more.", file=sys.stderr)
         return 2
@@ -153,7 +165,7 @@ def worker(args: argparse.Namespace) -> int:
             return 2
     try:
         replies = json.loads(args.replies.read_text()) if args.replies else {}
-        queue = PostgresJobQueue(dsn)
+        queue = PostgresJobQueue(dsn, tenant_max_concurrent=args.tenant_max_concurrent)
         backend = PostgresBackend(dsn)  # reads held-out items, which only worker roles can
         make_generator: Callable[[Task, int], Generator] = (
             (lambda t, i: RemoteGenerator(args.generator_url, token, sensitivity=t.sensitivity))

@@ -13,7 +13,6 @@ from fastapi import Depends, Header, Request
 from evalry.access import ScopedStore, Store
 from evalry.api.core.auth import AuthError, TokenVerifier
 from evalry.audit.chain import AuditLog
-from evalry.gates.attestation import WorkerKeys
 from evalry.gates.hard import Environment
 from evalry.log import get_logger
 from evalry.scheduler.jobs import JobStore
@@ -31,7 +30,6 @@ class AppContext:
     environment: Environment
     gate_key: bytes | None
     queue_for: Callable[[str], JobStore]  # the job queue bound to a tenant
-    worker_keys: WorkerKeys | None = None  # public keys of the workers allowed to attest held-out results
 
 
 def get_context(request: Request) -> AppContext:

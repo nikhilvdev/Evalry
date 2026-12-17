@@ -13,6 +13,7 @@ from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
 from evalry.evalops.labeling import Label, LabelBatch
 from evalry.evalops.monitoring import Closure, Incident, Signal
+from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
@@ -97,6 +98,19 @@ class Backend(Protocol):
 
     def get_retirement(self, tenant_id: str, project_id: str, baseline_id: str) -> Retirement | None: ...
     def list_retirements(self, tenant_id: str, project_id: str) -> list[Retirement]: ...
+    def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
+        """False if the tenant already has a key under this worker id (keys are immutable; a worker id is never reused)."""
+        ...
+
+    def list_worker_keys(self, tenant_id: str) -> list[WorkerKey]:
+        """Every key the tenant ever registered, revoked or not, ordered by worker id."""
+        ...
+
+    def put_worker_key_revocation(self, tenant_id: str, revocation: WorkerKeyRevocation) -> bool:
+        """False if the key is already revoked or the tenant has no such key (a revocation happens once and has no undo)."""
+        ...
+
+    def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]: ...
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         """False if a record with this id already exists (calibrations are immutable)."""
         ...
@@ -211,6 +225,8 @@ class MemoryBackend:
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
         self._retirements: dict[tuple[str, str], dict[str, Retirement]] = {}
+        self._worker_keys: dict[str, dict[str, WorkerKey]] = {}
+        self._worker_key_revocations: dict[str, dict[str, WorkerKeyRevocation]] = {}
         self._signals: dict[tuple[str, str, str], Signal] = {}
         self._incidents: dict[tuple[str, str, str], Incident] = {}
         self._closures: dict[tuple[str, str, str], Closure] = {}
@@ -354,6 +370,32 @@ class MemoryBackend:
             return sorted(
                 self._retirements.get((tenant_id, project_id), {}).values(), key=lambda r: r.baseline_id
             )
+
+    def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
+        with self._lock:
+            found = self._worker_keys.setdefault(tenant_id, {})
+            if key.worker_id in found:
+                return False
+            found[key.worker_id] = key
+            return True
+
+    def list_worker_keys(self, tenant_id: str) -> list[WorkerKey]:
+        with self._lock:
+            return sorted(self._worker_keys.get(tenant_id, {}).values(), key=lambda k: k.worker_id)
+
+    def put_worker_key_revocation(self, tenant_id: str, revocation: WorkerKeyRevocation) -> bool:
+        with self._lock:
+            found = self._worker_key_revocations.setdefault(tenant_id, {})
+            if revocation.worker_id in found or revocation.worker_id not in self._worker_keys.get(
+                tenant_id, {}
+            ):
+                return False
+            found[revocation.worker_id] = revocation
+            return True
+
+    def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]:
+        with self._lock:
+            return sorted(self._worker_key_revocations.get(tenant_id, {}).values(), key=lambda r: r.worker_id)
 
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         with self._lock:

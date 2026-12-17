@@ -114,3 +114,47 @@ def test_recover_fails_a_job_that_keeps_killing_workers() -> None:
         assert q.claim() is j
         assert q.recover() == 1 and j.state is expected  # simulated worker death each time
     assert q.claim() is None and "worker died" in j.error
+
+
+def tjob(tenant: str, project: str, task: str) -> Job:
+    return Job(
+        key=job_key(project, "s1", task, 0, Stage.GRADE, "gen1", tenant), tenant_id=tenant, project_id=project, task_id=task,
+        sample=0,
+    )  # fmt: skip
+
+
+def test_a_tenant_over_its_cap_waits_in_the_queue_and_other_tenants_are_not_held_up() -> None:
+    roomy = ProjectLimits(max_concurrent=10)  # the projects allow more than the tenant does
+    q = JobQueue(
+        {("acme", "a"): roomy, ("acme", "b"): roomy, ("globex", "g"): roomy}, tenant_max_concurrent=3
+    )
+    for j in [
+        tjob("acme", "a", "a1"),
+        tjob("acme", "a", "a2"),
+        tjob("acme", "b", "b1"),
+        tjob("acme", "b", "b2"),
+    ]:
+        q.submit(j)
+    q.submit(tjob("globex", "g", "g1"))  # submitted last, behind acme's whole backlog
+    claimed = [q.claim() for _ in range(4)]
+    assert [j.task_id for j in claimed if j] == [
+        "a1",
+        "a2",
+        "b1",
+        "g1",
+    ]  # acme stops at 3 across its projects; globex runs
+    assert q.claim() is None and all(
+        j.state is State.QUEUED for j in q.jobs() if j.task_id == "b2"
+    )  # waiting, not failed
+    q.complete(claimed[0].key, result("a1"))  # type: ignore[union-attr]
+    assert q.claim().task_id == "b2"  # type: ignore[union-attr]
+
+
+def test_the_default_tenant_cap_is_twenty_and_a_cap_below_one_is_refused() -> None:
+    roomy = {("acme", f"p{i}"): ProjectLimits(max_concurrent=10) for i in range(5)}
+    q = JobQueue(roomy)
+    for i in range(30):
+        q.submit(tjob("acme", f"p{i % 5}", f"t{i}"))
+    assert sum(q.claim() is not None for _ in range(30)) == 20
+    with pytest.raises(ValueError, match="at least 1"):
+        JobQueue(tenant_max_concurrent=0)

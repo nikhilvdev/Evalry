@@ -135,16 +135,22 @@ class AuditLog:
 
     def verify(self, expected_head: str | None = None, tenant_id: str | None = None) -> list[str]:
         """Problems found, empty when the chain is intact. ``expected_head`` also catches deleted trailing events."""
-        problems: list[str] = []
-        prev = GENESIS
-        for i, e in enumerate(self._sink.events(tenant_id)):
-            if e.seq != i:
-                problems.append(f"event {i}: sequence is {e.seq}, expected {i} (event removed or reordered)")
-            if e.prev_hash != prev:
-                problems.append(f"event {i}: prev_hash does not match the previous event")
-            if e.hash != _digest(e):
-                problems.append(f"event {i}: content does not match its hash (edited)")
-            prev = e.hash
-        if expected_head is not None and prev != expected_head:
-            problems.append("head does not match the expected head (events removed from the end, or added)")
-        return problems
+        return verify_chain(self._sink.events(tenant_id), expected_head)
+
+
+def verify_chain(events: list[AuditEvent], expected_head: str | None = None) -> list[str]:
+    """Problems found in a whole chain starting at its first event, empty when intact. Needs no database, so an exported chain
+    can be checked anywhere."""
+    problems: list[str] = []
+    prev = GENESIS
+    for i, e in enumerate(events):
+        if e.seq != i:
+            problems.append(f"event {i}: sequence is {e.seq}, expected {i} (event removed or reordered)")
+        if e.prev_hash != prev:
+            problems.append(f"event {i}: prev_hash does not match the previous event")
+        if e.hash != _digest(e):
+            problems.append(f"event {i}: content does not match its hash (edited)")
+        prev = e.hash
+    if expected_head is not None and prev != expected_head:
+        problems.append("head does not match the expected head (events removed from the end, or added)")
+    return problems

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 from evalry.tasks.safepath import safe_relpath
 
 SCHEMA_VERSION: Literal["1"] = "1"
+WORKER_ID_PATTERN = r"^[A-Za-z0-9._-]{1,64}$"  # a worker id names a key in the registry and signs a result
 
 
 class _Strict(BaseModel):
@@ -136,7 +137,7 @@ class WorkerAttestation(_Strict):
     """A worker's Ed25519 signature over one held-out result, so the control plane need not trust the stored record (plan §5).
     It binds the result to the run, the dataset and the worker; ``evalry.gates.attestation`` builds and checks it."""
 
-    worker_id: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    worker_id: str = Field(pattern=WORKER_ID_PATTERN)
     signature: str = Field(min_length=1, description="Hex Ed25519 signature.")
 
 

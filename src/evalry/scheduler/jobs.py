@@ -94,6 +94,10 @@ class ProjectLimits(BaseModel):
     budget_usd: float = Field(default=float("inf"), ge=0)
 
 
+DEFAULT_TENANT_CONCURRENCY = 20
+"""Jobs one tenant may have running at once, across all its projects. Over it, jobs wait in the queue; nothing is rejected."""
+
+
 class JobStore(Protocol):
     """What the worker needs from a queue: ``JobQueue`` (in-process) or ``PostgresJobQueue`` (durable, many workers)."""
 
@@ -111,8 +115,19 @@ class JobStore(Protocol):
 
 
 class JobQueue:
-    def __init__(self, limits: dict[tuple[str, str], ProjectLimits] | None = None) -> None:
-        """``limits`` is keyed by (tenant_id, project_id); a scope without an entry gets the defaults."""
+    def __init__(
+        self,
+        limits: dict[tuple[str, str], ProjectLimits] | None = None,
+        *,
+        tenant_max_concurrent: int = DEFAULT_TENANT_CONCURRENCY,
+    ) -> None:
+        """``limits`` is keyed by (tenant_id, project_id); a scope without an entry gets the defaults. A tenant never has more
+        than ``tenant_max_concurrent`` jobs running, whatever its projects allow."""
+        if tenant_max_concurrent < 1:
+            raise ValueError(
+                "tenant_max_concurrent must be at least 1, or no job of any tenant could ever run."
+            )
+        self._tenant_max = tenant_max_concurrent
         self._jobs: dict[str, Job] = {}
         self._order: dict[str, int] = {}  # submission order, so equal priorities run FIFO
         self._seq = count()
@@ -137,12 +152,15 @@ class JobQueue:
             return job
 
     def claim(self) -> Job | None:
-        """Next runnable job: best priority first, FIFO within it, skipping projects at their concurrency or budget limit."""
+        """Next runnable job: best priority first, FIFO within it, skipping projects at their concurrency or budget limit and
+        tenants at their own cap (their jobs stay queued, and another tenant's jobs are not held up)."""
         with self._lock:
             running: dict[tuple[str, str], int] = {}
+            tenant_running: dict[str, int] = {}
             for j in self._jobs.values():
                 if j.state is State.RUNNING:
                     running[self._scope(j)] = running.get(self._scope(j), 0) + 1
+                    tenant_running[j.tenant_id] = tenant_running.get(j.tenant_id, 0) + 1
             queued = sorted(
                 (j for j in self._jobs.values() if j.state is State.QUEUED),
                 key=lambda j: (j.priority, self._order[j.key]),
@@ -151,6 +169,8 @@ class JobQueue:
                 scope = self._scope(j)
                 lim = self._limit(scope)
                 if running.get(scope, 0) >= lim.max_concurrent:
+                    continue
+                if tenant_running.get(j.tenant_id, 0) >= self._tenant_max:
                     continue
                 if self._spent.get(scope, 0.0) >= lim.budget_usd:
                     continue

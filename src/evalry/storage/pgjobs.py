@@ -17,7 +17,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from evalry.scheduler.jobs import Job, Priority, ProjectLimits, Stage, State
+from evalry.scheduler.jobs import DEFAULT_TENANT_CONCURRENCY, Job, Priority, ProjectLimits, Stage, State
 from evalry.schemas import DatasetRef, SampleResult, Task
 from evalry.storage.pgstore import UnsafeConnection
 
@@ -58,10 +58,17 @@ class PostgresJobQueue:
         *,
         tenant_id: str | None = None,
         limits: dict[tuple[str, str], ProjectLimits] | None = None,
+        tenant_max_concurrent: int = DEFAULT_TENANT_CONCURRENCY,
         lease_s: float = 300,
         max_connections: int = 10,
     ) -> None:
-        """``limits`` is keyed by (tenant_id, project_id); a scope without an entry gets the defaults."""
+        """``limits`` is keyed by (tenant_id, project_id); a scope without an entry gets the defaults. A tenant never has more
+        than ``tenant_max_concurrent`` jobs running across all workers, whatever its projects allow."""
+        if tenant_max_concurrent < 1:
+            raise ValueError(
+                "tenant_max_concurrent must be at least 1, or no job of any tenant could ever run."
+            )
+        self._tenant_max = tenant_max_concurrent
         self._tenant = tenant_id
         self._limits = limits or {}
         self._lease_s = lease_s
@@ -149,7 +156,8 @@ class PostgresJobQueue:
         ).rowcount
 
     def claim(self) -> Job | None:
-        """Next runnable job: best priority first, FIFO within it, skipping projects at their concurrency or budget limit."""
+        """Next runnable job: best priority first, FIFO within it, skipping projects at their concurrency or budget limit and
+        tenants at their own cap (their jobs stay queued, and another tenant's jobs are not held up)."""
         with self._tx() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_CLAIM_LOCK,))
             self._expire(conn)
@@ -159,6 +167,9 @@ class PostgresJobQueue:
                     "SELECT tenant_id, project_id, count(*) FROM jobs WHERE state = 'running' GROUP BY 1, 2"
                 )
             }
+            tenant_running: dict[str, int] = {}
+            for (t, _), n in running.items():
+                tenant_running[t] = tenant_running.get(t, 0) + n
             spent = {
                 (t, p): float(c)
                 for t, p, c in conn.execute(
@@ -171,6 +182,8 @@ class PostgresJobQueue:
                 scope = (row[0], row[2])
                 lim = self._limit(scope)
                 if running.get(scope, 0) >= lim.max_concurrent or spent.get(scope, 0.0) >= lim.budget_usd:
+                    continue
+                if tenant_running.get(row[0], 0) >= self._tenant_max:
                     continue
                 claimed = conn.execute(
                     f"UPDATE jobs SET state = 'running', attempts = attempts + 1, "

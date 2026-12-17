@@ -19,7 +19,7 @@ def record_gate_decision(
     )
     return gate_run(
         scope, project_id, run_id, body.rule, environment=ctx.environment, key=ctx.gate_key, audit=ctx.audit,
-        exceptions=[*body.exceptions, *granted], worker_keys=ctx.worker_keys,
+        exceptions=[*body.exceptions, *granted],
     )  # fmt: skip
 
 

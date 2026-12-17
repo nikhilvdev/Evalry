@@ -61,7 +61,10 @@ def run_suite(
         raise ValueError("samples must be at least 1.")
     run_id = uuid.uuid4().hex
     started = datetime.now(UTC)
-    queue = JobQueue({(tenant_id, project_id): ProjectLimits(budget_usd=budget_usd, max_concurrent=workers)})
+    queue = JobQueue(
+        {(tenant_id, project_id): ProjectLimits(budget_usd=budget_usd, max_concurrent=workers)},
+        tenant_max_concurrent=workers,  # a local run is one tenant: its own --workers is the only cap
+    )
     # Every log record under this block carries run_id and suite_version (CLAUDE.md logging rules).
     with bind_context(run_id=run_id, suite_version=suite_version):
         jobs = submit_run(
