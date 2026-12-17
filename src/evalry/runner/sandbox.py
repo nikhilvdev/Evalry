@@ -1,5 +1,6 @@
 """Docker sandbox for untrusted code (plan §7, §9). Model-generated code never runs outside this module."""
 
+import hashlib
 import json
 import os
 import re
@@ -109,6 +110,15 @@ def hardening_flags(env: Mapping[str, str] | None = None) -> list[str]:
 
 _slots = threading.Condition()
 _in_use = 0
+
+
+def host_load() -> float | None:
+    """One-minute load average of the host, for grading records: a score that flips between runs is often a run that was slow
+    because the node was busy. None where the platform has no load average."""
+    try:
+        return round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        return None
 
 
 def max_containers(env: Mapping[str, str] | None = None) -> int:
@@ -520,6 +530,18 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
             p.wait()
     for th in threads:
         th.join(timeout=2)
+    ended = time.monotonic()
+    stderr_s, stderr_t = b"".join(errs["s"]), b"".join(errs["t"])
+    # Everything needed to compare two gradings of the same solution that disagreed, without any code, test or output text:
+    # how it ended, how long each phase took, both containers' exit codes, and a hash and size of what each wrote to stderr.
+    log.info(
+        "sandbox run", container=uid, isolation="rpc", image=image, timeout_s=timeout_s,
+        outcome="start_failed" if start_failed else "timeout" if timed_out else "violation" if violation else "completed",
+        startup_s=round(started - began, 3), run_s=round(ended - started, 3), solution_exit=s.returncode, tests_exit=t.returncode,
+        solution_stderr_bytes=len(stderr_s), solution_stderr_sha256=hashlib.sha256(stderr_s).hexdigest()[:16],
+        tests_stderr_bytes=len(stderr_t), tests_stderr_sha256=hashlib.sha256(stderr_t).hexdigest()[:16],
+        containers_in_use=_in_use, load_1m=host_load(),
+    )  # fmt: skip
     if start_failed:
         log.warn("sandbox did not start", container=uid, seconds=STARTUP_TIMEOUT_S)  # noqa: G010 (LogQuill API)
         msg = f"the sandbox did not start within {STARTUP_TIMEOUT_S}s: Docker could not get the containers running"

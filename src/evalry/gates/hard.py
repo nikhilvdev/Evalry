@@ -134,6 +134,10 @@ class GateDecision(_Frozen, OmitsWhenEmpty):
         default=[],
         description="Findings that do not change the outcome, such as a regression within one slice.",
     )
+    advisory: bool = Field(
+        default=False,
+        description="Set by an advisory regression gate: it reports a drop as a warning and never blocks, so a pass is not a gated pass.",
+    )
     signature: str = ""
     OMIT_WHEN_EMPTY: ClassVar[tuple[str, ...]] = (
         "dataset",
@@ -141,6 +145,7 @@ class GateDecision(_Frozen, OmitsWhenEmpty):
         "baseline_id",
         "delta",
         "warnings",
+        "advisory",
     )
 
 
@@ -206,8 +211,12 @@ def decide(
     calibrated_judges: frozenset[str] = frozenset(),
     approved_dataset_hash: str | None = None,
     expected_held_out: list[str] | None = None,
+    unattested: frozenset[str] = frozenset(),
 ) -> GateDecision:
     """Evaluate the run against the rule, sign the decision, and record it in the audit log.
+
+    ``unattested`` names held-out tasks the run has results for but no valid worker signature, so the message can say that
+    instead of "not graded". The caller has already left them out of ``record.held_out``.
 
     A rule on the judge needs that judge version in ``calibrated_judges`` (a current, passing calibration record; plan §6):
     an uncalibrated judge can never gate, whoever calls this. A rule that pins a dataset needs ``approved_dataset_hash``, the
@@ -258,8 +267,16 @@ def decide(
     if rule.require_held_out and expected_held_out:
         graded = set(record.held_out) & {r.task_id for r in record.results}
         missing = sorted(set(expected_held_out) - graded)
-        if missing:
-            reasons.append(f"held-out tasks required by the gate were not graded in this run: {missing}")
+        unsigned = [t for t in missing if t in unattested]
+        absent = [t for t in missing if t not in unattested]
+        if absent:
+            reasons.append(f"held-out tasks required by the gate were not graded in this run: {absent}")
+        if unsigned:
+            reasons.append(
+                f"held-out tasks required by the gate have results without a valid worker signature, so they do not count: "
+                f"{unsigned}. The worker had no key, its signature does not match, or its key is not registered or was "
+                "revoked. Check EVALRY_WORKER_ID and EVALRY_WORKER_KEY_FILE on the worker and the API's EVALRY_WORKER_KEYS_DIR."
+            )
         # Distinct sample numbers, so one result repeated in a record cannot stand in for several samples.
         seen = {(r.task_id, r.sample) for r in record.results}
         thin = {}

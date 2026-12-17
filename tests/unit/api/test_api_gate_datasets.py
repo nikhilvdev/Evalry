@@ -235,7 +235,9 @@ HELD_OUT = {**SOURCE, "splits": ["dev", "validation", "held_out"]}
 LEAK = "assert solve(41) == 424242"  # stands for a hidden test: it must never reach a run record
 
 
-def finish(e: Env, run_id: str, *, evidence: str, fail: bool = False, score: float = 0.0) -> None:
+def finish(
+    e: Env, run_id: str, *, evidence: str, fail: bool = False, score: float = 0.0, signer: Any = None
+) -> None:
     """Run every queued job like a worker does: held-out tasks come from the dataset (the worker's own read), the rest from
     the suite. The fake executor reports failing-test output that quotes the hidden test, as the real grader would."""
     from evalry.datasets.heldout import HeldOutTasks
@@ -260,7 +262,7 @@ def finish(e: Env, run_id: str, *, evidence: str, fail: bool = False, score: flo
             scores=[GraderScore(grader="tests", grader_version="2", score=score, evidence=evidence)], isolation="rpc",
         )  # fmt: skip
 
-    work(e.queue, task_for, execute)
+    work(e.queue, task_for, execute, signer=signer)
 
 
 def test_a_suite_can_include_the_held_out_tasks_without_storing_any_of_their_content(e: Env) -> None:
@@ -327,14 +329,14 @@ def test_a_run_of_a_suite_with_no_held_out_flag_queues_none(e: Env) -> None:
 # --- gates that require held-out coverage -------------------------------------------------------------------------------
 
 
-def covered_run(e: Env, splits: list[str], samples: int = 1) -> tuple[str, str]:
+def covered_run(e: Env, splits: list[str], samples: int = 1, signer: Any = None) -> tuple[str, str]:
     """An approved dataset, a suite built with ``splits``, and a finished passing run of it; returns (run id, dataset hash)."""
     digest = approve_gradable(e)
     author = e.h("acme-author")
     e.client.put(FROM, json={**SOURCE, "splits": splits}, headers=author)
     request = {"suite_version": "s1", "samples": samples}
     run_id = e.client.post(f"{BASEP}/run-requests", json=request, headers=author).json()["run_id"]
-    finish(e, run_id, evidence="", score=1.0)
+    finish(e, run_id, evidence="", score=1.0, signer=signer)
     assert e.client.get(f"{BASEP}/run-requests/{run_id}", headers=author).json()["recorded"] is True
     return run_id, digest
 
@@ -584,3 +586,87 @@ def test_a_run_that_left_held_out_out_is_flagged_by_eval_health(e: Env) -> None:
     assert (h["held_out"]["gradable"], h["held_out"]["graded_in_latest_run"]) == (1, 0)
     flagged = [i for i in h["issues"] if i["area"] == "held-out"]
     assert len(flagged) == 1 and "graded 0 of the 1 gradable held-out tasks" in flagged[0]["message"]
+
+
+# --- worker attestation of held-out results -----------------------------------------------------------------------------
+
+
+def registry(e: Env, tmp_path: Any, *worker_ids: str) -> tuple[dict[str, Any], Any]:
+    """A keys directory the API trusts, with one registered worker per id; returns (their signers, the directory)."""
+    import dataclasses
+
+    from evalry.gates.attestation import WorkerKeys, WorkerSigner, new_keypair
+
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    signers = {}
+    for w in worker_ids:
+        private, public = new_keypair()
+        (keys / f"{w}.pem").write_bytes(public)
+        signers[w] = WorkerSigner(w, private)
+    e.app.state.ctx = dataclasses.replace(e.app.state.ctx, worker_keys=WorkerKeys(keys))
+    return signers, keys
+
+
+def test_a_registered_workers_signature_makes_the_held_out_task_count(e: Env, tmp_path: Any) -> None:
+    signers, _ = registry(e, tmp_path, "w1")
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"], signer=signers["w1"])
+    r = covering_gate(e, run_id, digest, require_held_out=True)
+    assert (r.json()["outcome"], r.json()["held_out_graded"]) == ("pass", 1), r.text
+
+
+def test_an_unsigned_held_out_result_does_not_count_once_the_api_has_worker_keys(
+    e: Env, tmp_path: Any
+) -> None:
+    registry(e, tmp_path, "w1")
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"])  # the worker had no key
+    r = covering_gate(e, run_id, digest, require_held_out=True)
+    [reason] = r.json()["reasons"]
+    assert r.json()["outcome"] == "block"
+    assert "have results without a valid worker signature" in reason and "['h']" in reason
+    assert (
+        "EVALRY_WORKER_KEY_FILE" in reason and "were not graded" not in reason
+    )  # graded, but not vouched for
+
+
+def test_a_signature_from_a_worker_nobody_registered_does_not_count(e: Env, tmp_path: Any) -> None:
+    from evalry.gates.attestation import WorkerSigner, new_keypair
+
+    registry(e, tmp_path, "w1")
+    rogue = WorkerSigner("w1", new_keypair()[0])  # claims to be w1 with a key the API never saw
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"], signer=rogue)
+    r = covering_gate(e, run_id, digest, require_held_out=True).json()
+    assert r["outcome"] == "block" and "without a valid worker signature" in r["reasons"][0]
+
+
+def test_removing_a_workers_key_revokes_its_past_results_at_the_next_decision(e: Env, tmp_path: Any) -> None:
+    signers, keys = registry(e, tmp_path, "w1")
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"], signer=signers["w1"])
+    assert covering_gate(e, run_id, digest, require_held_out=True).json()["outcome"] == "pass"
+    (keys / "w1.pem").unlink()
+    r = covering_gate(e, run_id, digest, require_held_out=True).json()
+    assert r["outcome"] == "block" and "without a valid worker signature" in r["reasons"][0]
+
+
+def test_a_held_out_task_the_run_never_graded_is_still_reported_as_not_graded_when_the_api_has_keys(
+    e: Env, tmp_path: Any
+) -> None:
+    registry(e, tmp_path, "w1")
+    run_id, digest = covered_run(e, ["dev", "validation"])  # the suite left the held-out tasks out
+    reasons = covering_gate(e, run_id, digest, require_held_out=True).json()["reasons"]
+    assert reasons == ["held-out tasks required by the gate were not graded in this run: ['h']"]
+
+
+def test_a_gate_that_does_not_require_held_out_tasks_ignores_attestation(e: Env, tmp_path: Any) -> None:
+    registry(e, tmp_path, "w1")
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"])
+    assert covering_gate(e, run_id, digest).json()["outcome"] == "pass"
+
+
+def test_production_refuses_a_held_out_gate_when_the_api_has_no_worker_keys(e: Env) -> None:
+    import dataclasses
+
+    run_id, digest = covered_run(e, ["dev", "validation", "held_out"])
+    e.app.state.ctx = dataclasses.replace(e.app.state.ctx, environment="production")
+    r = covering_gate(e, run_id, digest, require_held_out=True)
+    assert r.status_code == 409 and "needs worker attestation" in r.text

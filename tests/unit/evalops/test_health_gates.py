@@ -58,9 +58,10 @@ def regression(
     age: int = 0,
     warnings: list[str] | None = None,
     reasons: list[str] | None = None,
+    advisory: bool = False,
 ) -> GateDecision:
     return GateDecision(
-        decision_id=did, gate="nightly", rule_hash="h", run_id=f"run-{did}", suite_version="s1", environment="production",
+        advisory=advisory, decision_id=did, gate="nightly", rule_hash="h", run_id=f"run-{did}", suite_version="s1", environment="production",
         outcome=outcome, reasons=reasons or [], waived=[], pass_rate=None, samples=500, actor="ci",
         decided_at=NOW - timedelta(days=age), baseline_id="b1", warnings=warnings or [],
         delta=RegressionDelta(mean=-0.1, lo=-0.12, hi=-0.08, alpha=0.05, n_tasks=100, min_samples=5),
@@ -241,7 +242,7 @@ def test_the_text_and_html_reports_show_the_new_sections_and_escape_content() ->
     text = health.render_text(h)
     for line in (
         "baselines           1 approved",
-        "regression gates    1 decisions (1 blocked)",
+        "regression gates    1 decisions (1 blocked, 0 advisory)",
         "1 waiting on validation",
         "1 of 2 graded in the latest run",
     ):
@@ -318,3 +319,25 @@ def test_the_text_and_html_reports_show_retirement() -> None:
     assert "2 approved (1 retired), 1 in use for the latest suite" in health.render_text(h)
     page = health.render_html(h)
     assert ">retired<" in page and ">in use<" in page and "1 in use for the latest suite, 1 retired" in page
+
+
+def test_an_advisory_pass_is_labelled_everywhere_so_it_is_not_read_as_a_gated_pass() -> None:
+    h = compute(decisions=[regression("a", "pass", advisory=True), regression("b", "pass", age=1)])
+    assert [(r.decision_id, r.advisory) for r in h.regression.recent] == [("a", True), ("b", False)]
+    assert (h.regression.decisions, h.regression.blocked, h.regression.advisory) == (2, 0, 1)
+    assert "(0 blocked, 1 advisory)" in health.render_text(h)
+    page = health.render_html(h)
+    assert page.count("(advisory, cannot block)") == 1  # only the advisory row
+
+
+def test_an_advisory_decision_that_would_have_blocked_is_a_warning_not_an_info() -> None:
+    would = ["advisory, would block: tests 2 dropped by -0.200"]
+    [(severity, text)] = messages(
+        compute(decisions=[regression("a", "pass", advisory=True, warnings=would)]), "regression"
+    )
+    assert severity == "warning" and "advisory (it never blocks)" in text and "would block" in text
+    [(severity, text)] = messages(
+        compute(decisions=[regression("a", "pass", advisory=True, warnings=["slice x regressed"])]),
+        "regression",
+    )
+    assert severity == "info" and "advisory (it never blocks)" in text

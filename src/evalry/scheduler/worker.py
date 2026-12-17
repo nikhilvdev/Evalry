@@ -12,6 +12,7 @@ from logquill import bind_context
 
 from evalry.agent.loop import AgentModel
 from evalry.audit.chain import AuditLog
+from evalry.gates.attestation import WorkerSigner
 from evalry.generation.base import Generator
 from evalry.graders.cache import GradeCache
 from evalry.graders.python_tests import DEFAULT_ISOLATION, Isolation
@@ -176,8 +177,21 @@ class _Budget:
                 self._left += 1
 
 
+def _attest(signer: WorkerSigner | None, job: Job, result: SampleResult) -> SampleResult:
+    """Sign a held-out result as the worker that graded it. Other results, and workers with no key, are left as they are."""
+    if signer is None or not job.held_out:
+        return result
+    assert job.dataset, "a held-out job always carries its dataset"
+    return signer.sign(result, run_id=job.run_id, dataset=job.dataset)
+
+
 def _loop(
-    queue: JobStore, tasks: TaskSource, execute: Executor, audit: AuditLog | None, limit: _Budget
+    queue: JobStore,
+    tasks: TaskSource,
+    execute: Executor,
+    audit: AuditLog | None,
+    limit: _Budget,
+    signer: WorkerSigner | None = None,
 ) -> int:
     done = 0
     while limit.take():
@@ -194,7 +208,11 @@ def _loop(
             with bind_context(
                 **{k: v for k, v in (("run_id", job.run_id), ("suite_version", job.suite_version)) if v}
             ):
-                result = withhold_evidence(execute(job, task)) if job.held_out else execute(job, task)
+                result = (
+                    _attest(signer, job, withhold_evidence(execute(job, task)))
+                    if job.held_out
+                    else execute(job, task)
+                )
         except Exception as e:  # noqa: BLE001 (any job error must be recorded, not crash the worker)
             log.error(
                 "job failed",
@@ -226,8 +244,11 @@ def work(
     max_jobs: int | None = None,
     audit: AuditLog | None = None,
     workers: int = 1,
+    signer: WorkerSigner | None = None,
 ) -> int:
     """Claim and run jobs until none are runnable (or ``max_jobs``). Returns jobs executed.
+
+    A ``signer`` attests every held-out result this worker grades; the gate counts only attested ones once it has a registry.
 
     ``workers`` threads share the queue; the queue's per-project concurrency limit still caps how many run at once, so more
     workers than the limit just wait. Threads suffice because each job spends its time waiting on a Docker subprocess.
@@ -239,11 +260,11 @@ def work(
         raise ValueError("workers must be at least 1.")
     limit = _Budget(max_jobs)
     if workers == 1:
-        return _loop(queue, tasks, execute, audit, limit)
+        return _loop(queue, tasks, execute, audit, limit, signer)
     # Threads do not inherit contextvars, so each gets its own copy: log records keep run_id and suite_version.
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="evalry-worker") as pool:
         futures = [
-            pool.submit(contextvars.copy_context().run, _loop, queue, tasks, execute, audit, limit)
+            pool.submit(contextvars.copy_context().run, _loop, queue, tasks, execute, audit, limit, signer)
             for _ in range(workers)
         ]
         return sum(f.result() for f in futures)

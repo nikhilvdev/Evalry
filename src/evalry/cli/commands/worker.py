@@ -13,6 +13,7 @@ import psycopg
 from evalry.agent.remote import RemoteAgent
 from evalry.cli.common import ISOLATION_HELP, Subparsers
 from evalry.datasets.heldout import HeldOutTasks
+from evalry.gates.attestation import WorkerSigner, check_worker_id, new_keypair
 from evalry.generation.base import FakeGenerator, Generator
 from evalry.generation.remote import RemoteGenerator
 from evalry.graders.python_tests import DEFAULT_ISOLATION
@@ -65,6 +66,44 @@ def register(sub: Subparsers) -> None:
     wk.add_argument("--once", action="store_true", help="exit when no job is runnable instead of polling")
     wk.add_argument("--poll", type=float, default=2.0, help="seconds to wait when the queue is empty")
     wk.set_defaults(handler=worker)
+    kg = sub.add_parser(
+        "worker-keygen",
+        help="make an Ed25519 key for one worker: the private key stays on the worker, the public key goes to the API's keys dir",
+    )
+    kg.add_argument(
+        "worker_id",
+        help="1 to 64 letters, digits, dots, dashes or underscores; names <id>.pem in the keys dir",
+    )
+    kg.add_argument(
+        "--private-out", type=Path, required=True, help="where the worker keeps its private key (mode 0600)"
+    )
+    kg.add_argument(
+        "--public-out",
+        type=Path,
+        required=True,
+        help="where to write the public key, e.g. <keys dir>/<id>.pem",
+    )
+    kg.set_defaults(handler=worker_keygen)
+
+
+def worker_keygen(args: argparse.Namespace) -> int:
+    """Exit 0 when both files were written, 2 on bad input. Refuses to overwrite: replacing a key silently would orphan the
+    results the old one signed."""
+    try:
+        check_worker_id(args.worker_id)
+        for path in (args.private_out, args.public_out):
+            if path.exists():
+                raise ValueError(f"{path} already exists. Rotate by making a key for a new worker id.")
+        private, public = new_keypair()
+        fd = os.open(args.private_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(private)
+        args.public_out.write_bytes(public)
+    except (OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"wrote {args.private_out} (keep on the worker) and {args.public_out} (give to the API)")
+    return 0
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -99,6 +138,19 @@ def worker(args: argparse.Namespace) -> int:
     if args.judge_weight < 0:
         print("error: --judge-weight must be 0 or more.", file=sys.stderr)
         return 2
+    signer = None
+    key_file = os.environ.get("EVALRY_WORKER_KEY_FILE")
+    if (
+        key_file
+    ):  # attests the held-out results this worker grades; the API must have this worker's public key
+        try:
+            signer = WorkerSigner(os.environ.get("EVALRY_WORKER_ID", ""), Path(key_file).read_bytes())
+        except (OSError, ValueError) as e:
+            print(
+                f"error: worker key: {e} Set EVALRY_WORKER_ID and EVALRY_WORKER_KEY_FILE (evalry worker-keygen).",
+                file=sys.stderr,
+            )
+            return 2
     try:
         replies = json.loads(args.replies.read_text()) if args.replies else {}
         queue = PostgresJobQueue(dsn)
@@ -162,7 +214,7 @@ def worker(args: argparse.Namespace) -> int:
     try:
         reap_orphans()  # a worker that died earlier may have left containers behind
         while True:
-            done = work(queue, task_for, execute, workers=args.workers)
+            done = work(queue, task_for, execute, workers=args.workers, signer=signer)
             if args.once:
                 return 0
             if done == 0:

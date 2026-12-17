@@ -8346,6 +8346,11 @@
           "warnings": {
             "type": "integer",
             "title": "Warnings"
+          },
+          "advisory": {
+            "type": "boolean",
+            "title": "Advisory",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -8469,6 +8474,12 @@
             "title": "Seed",
             "description": "Fixes the bootstrap, so the same two runs always give the same decision.",
             "default": 0
+          },
+          "advisory": {
+            "type": "boolean",
+            "title": "Advisory",
+            "description": "Report a regression, an underpowered run or an incomparable pair as warnings and never block. For runs too small to gate (smoke tier) or a metric not yet trusted to gate.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -8493,6 +8504,11 @@
           "blocked": {
             "type": "integer",
             "title": "Blocked",
+            "default": 0
+          },
+          "advisory": {
+            "type": "integer",
+            "title": "Advisory",
             "default": 0
           },
           "recent": {
@@ -9119,6 +9135,17 @@
                 "type": "null"
               }
             ]
+          },
+          "attestation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerAttestation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on a held-out result by the worker that graded it; absent otherwise."
           }
         },
         "additionalProperties": false,
@@ -9877,6 +9904,29 @@
           "blocked"
         ],
         "title": "WeekPoint"
+      },
+      "WorkerAttestation": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "title": "Worker Id"
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Signature",
+            "description": "Hex Ed25519 signature."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "worker_id",
+          "signature"
+        ],
+        "title": "WorkerAttestation",
+        "description": "A worker's Ed25519 signature over one held-out result, so the control plane need not trust the stored record (plan §5).\nIt binds the result to the run, the dataset and the worker; ``evalry.gates.attestation`` builds and checks it."
       },
       "Problem": {
         "properties": {

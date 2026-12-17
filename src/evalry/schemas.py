@@ -132,6 +132,14 @@ class GraderScore(_Strict):
     evidence: str = ""
 
 
+class WorkerAttestation(_Strict):
+    """A worker's Ed25519 signature over one held-out result, so the control plane need not trust the stored record (plan §5).
+    It binds the result to the run, the dataset and the worker; ``evalry.gates.attestation`` builds and checks it."""
+
+    worker_id: str = Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    signature: str = Field(min_length=1, description="Hex Ed25519 signature.")
+
+
 class AgentMetrics(_Strict):
     """What a tier 4 run did (plan §4 "Agent metrics"). ``failure_categories`` explains how a run went wrong."""
 
@@ -172,13 +180,17 @@ class SampleResult(_Strict):
     dataset_version: str | None = None
     judge_version: str | None = None
     agent: AgentMetrics | None = None
+    attestation: WorkerAttestation | None = Field(
+        default=None, description="Set on a held-out result by the worker that graded it; absent otherwise."
+    )
 
     @model_serializer(mode="wrap")
-    def _omit_agent_when_absent(self, handler: Any) -> dict[str, Any]:
-        """Records of tier 1 to 3 samples serialise exactly as before agent metrics existed."""
+    def _omit_absent(self, handler: Any) -> dict[str, Any]:
+        """Records without agent metrics or an attestation serialise exactly as before those existed."""
         data: dict[str, Any] = handler(self)
-        if data.get("agent") is None:
-            data.pop("agent", None)
+        for name in ("agent", "attestation"):
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 

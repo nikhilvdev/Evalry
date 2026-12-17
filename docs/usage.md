@@ -149,6 +149,16 @@ quietly leave a task at the general minimum. A version with no gradable held-out
 refused with `409` (there is nothing to require), and an uploaded run (`POST /runs`) cannot carry held-out coverage at all: only
 a worker that read the items can vouch for it, so use a queued run of a suite built with the `held_out` split.
 
+**Worker attestation.** The run record is assembled by the API, so by itself it cannot prove a worker graded a held-out task.
+Give each worker its own key: `evalry worker-keygen w1 --private-out w1.key --public-out keys/w1.pem`. The private key stays on
+the worker (`EVALRY_WORKER_ID=w1`, `EVALRY_WORKER_KEY_FILE=w1.key`), which then signs every held-out result it grades. Put the
+public keys in one directory and point the API at it with `EVALRY_WORKER_KEYS_DIR`. With that set, a held-out task counts as
+graded only if **every** result of it carries a valid signature from a registered worker, checked at each gate decision; the
+signature covers the worker, run, dataset, task, sample, code and scores, so it cannot be moved to another run or edited.
+Delete a worker's `.pem` to revoke it (its past results stop counting at the next decision), and rotate by registering a new
+worker id before removing the old one. In `production` a gate with `require_held_out` is refused with `409` unless the API has
+worker keys; elsewhere, with no keys, the record's own held-out list is still trusted.
+
 The local `evalry gate` has no registry, so it refuses a rule that pins a dataset.
 
 ### Gating on a regression against a baseline

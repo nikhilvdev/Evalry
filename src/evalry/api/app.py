@@ -21,6 +21,7 @@ from evalry.api.core.errors import install_error_handlers
 from evalry.api.core.middleware import install_middleware
 from evalry.api.routers import ROUTERS
 from evalry.audit.chain import AuditLog
+from evalry.gates.attestation import WorkerKeys
 from evalry.gates.hard import Environment
 from evalry.scheduler.jobs import JobQueue, JobStore
 
@@ -33,6 +34,7 @@ def create_app(
     environment: Environment,
     gate_key: bytes | None,
     queue_for: Callable[[str], JobStore] | None = None,
+    worker_keys: WorkerKeys | None = None,
 ) -> FastAPI:
     """``queue_for(tenant_id)`` returns the job queue bound to that tenant. Default: one in-process queue, so a worker must
     share this process (tests); a real deployment passes the PostgreSQL queue and runs ``evalry worker`` separately."""
@@ -55,6 +57,7 @@ def create_app(
         environment=environment,
         gate_key=gate_key,
         queue_for=queue_for,
+        worker_keys=worker_keys,
     )
     install_middleware(app)
     install_error_handlers(app)

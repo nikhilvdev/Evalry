@@ -10,6 +10,7 @@ from datetime import datetime
 
 from evalry.access import Action, Conflict, NotFound, PermissionDenied, Role, ScopedStore
 from evalry.audit.chain import AuditLog
+from evalry.gates.attestation import WorkerKeys
 from evalry.gates.hard import Environment, GateDecision, GateException, HardGateRule, decide
 from evalry.gates.regression import RegressionGateRule, Underpowered, decide_regression
 from evalry.generation.base import Generator
@@ -64,10 +65,27 @@ def gate_run(
     audit: AuditLog,
     exceptions: list[GateException] | None = None,
     now: datetime | None = None,
+    worker_keys: WorkerKeys | None = None,
 ) -> GateDecision:
-    """Gate a stored run. Needs the approver role, and every exception's named approver must hold it too."""
+    """Gate a stored run. Needs the approver role, and every exception's named approver must hold it too.
+
+    With ``worker_keys``, a held-out task counts as graded only if every one of its results carries a valid signature from a
+    registered worker (checked now, so a revoked worker stops counting). Without a registry the record's own held-out list is
+    trusted, which production refuses for a gate that requires held-out tasks.
+    """
     scope.require(project_id, Action.APPROVE)
     record = scope.get_run(project_id, run_id)
+    unattested: frozenset[str] = frozenset()
+    if rule.require_held_out:
+        if worker_keys:
+            attested = worker_keys.attested_held_out(record)
+            unattested = frozenset(record.held_out) - frozenset(attested)
+            record = record.model_copy(update={"held_out": attested})
+        elif environment == "production":
+            raise Conflict(
+                "A production gate that requires held-out tasks needs worker attestation, and this server has no worker "
+                "keys. Register each worker's public key (evalry worker-keygen) and set EVALRY_WORKER_KEYS_DIR."
+            )
     for e in exceptions or []:
         if not scope.holds_at_least(project_id, e.approver, Role.APPROVER):
             audit.append(
@@ -110,7 +128,7 @@ def gate_run(
     decision = decide(
         record, rule, actor=scope.subject, environment=environment, project_id=project_id, tenant_id=scope.tenant_id,
         key=key, audit=audit, exceptions=exceptions, now=now, calibrated_judges=calibrated,
-        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out,
+        approved_dataset_hash=approved_hash, expected_held_out=expected_held_out, unattested=unattested,
     )  # fmt: skip
     scope.put_decision(project_id, decision)
     return decision

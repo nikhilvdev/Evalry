@@ -1,6 +1,7 @@
 import pytest
 
 from evalry.generation.base import FakeGenerator, extract_code
+from evalry.log import get_logger
 from evalry.scheduler.engine import run_sample
 from evalry.schemas import load_task
 from tests.helpers.paths import GOLDEN
@@ -34,6 +35,7 @@ def test_run_sample_end_to_end_offline_and_tests_stay_hidden() -> None:
 
 def test_generation_logging_has_no_text(capfd: pytest.CaptureFixture[str]) -> None:
     run_sample(load_task(GOLDEN / "fizzbuzz.yaml"), FakeGenerator(["SECRET_REPLY_TEXT"]), 0)
+    get_logger("test").flush()  # LogQuill writes asynchronously: read only what has been written
     out = capfd.readouterr()
     assert "SECRET_REPLY_TEXT" not in out.out + out.err
     assert "fake-model-1" in out.out + out.err
