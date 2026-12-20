@@ -31,6 +31,11 @@ def records(capfd: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
     return [json.loads(line) for line in out.splitlines() if line.startswith("{")]
 
 
+def meta(record: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = record.get("meta", record)
+    return fields
+
+
 def fake_sandbox(monkeypatch: pytest.MonkeyPatch, result: SandboxResult) -> None:
     monkeypatch.setattr("evalry.graders.python_tests.run_python_tests_rpc", lambda *a, **k: result)
 
@@ -46,7 +51,6 @@ def test_a_grade_records_what_is_needed_to_compare_two_runs_and_nothing_secret(
     recs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
     verdict = next(r for r in recs if r["message"] == "sandbox verdict")
     graded = next(r for r in recs if r["message"] == "graded")
-    meta = lambda r: r.get("meta", r)
     assert (meta(verdict)["exit_code"], meta(verdict)["timed_out"], meta(verdict)["stderr_bytes"]) == (
         1,
         False,
@@ -70,8 +74,8 @@ def test_the_same_output_gives_the_same_hash_and_different_output_a_different_on
         grade(TASK, SECRET_CODE)
         recs = records(capfd)
         hashes.append(next(r for r in recs if r["message"] == "sandbox verdict"))
-    pick = lambda r: r.get("meta", r)["stderr_sha256"]
-    assert pick(hashes[0]) == pick(hashes[1]) != pick(hashes[2])
+    first, again, other = (meta(h)["stderr_sha256"] for h in hashes)
+    assert first == again != other
 
 
 def test_a_cache_hit_is_recorded_as_one_so_a_stale_score_can_be_ruled_in_or_out(
@@ -83,5 +87,5 @@ def test_a_cache_hit_is_recorded_as_one_so_a_stale_score_can_be_ruled_in_or_out(
     output(capfd)
     grade(TASK, SECRET_CODE, cache=cache)
     recs = records(capfd)
-    assert [r.get("meta", r)["cached"] for r in recs if r["message"] == "graded"] == [True]
+    assert [meta(r)["cached"] for r in recs if r["message"] == "graded"] == [True]
     assert not [r for r in recs if r["message"] == "sandbox verdict"]  # the sandbox did not run

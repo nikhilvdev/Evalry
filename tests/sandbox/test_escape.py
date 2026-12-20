@@ -54,7 +54,7 @@ def test_infinite_loop_times_out_and_container_is_removed() -> None:
     r = run_python_tests("while True: pass", PASS, timeout_s=3)
     assert r.timed_out
     left = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "name=evalry-"], check=False, capture_output=True, text=True
+        ["docker", "ps", "-q", "--filter", "label=evalry.runner"], check=False, capture_output=True, text=True
     )
     assert left.stdout.strip() == ""
 
@@ -112,7 +112,10 @@ def repo_cmd(code: str) -> SandboxResult:
 
 def leftovers() -> str:
     return subprocess.run(
-        ["docker", "ps", "-aq", "--filter", "name=evalry-"], check=False, capture_output=True, text=True
+        ["docker", "ps", "-aq", "--filter", "label=evalry.runner"],
+        check=False,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 

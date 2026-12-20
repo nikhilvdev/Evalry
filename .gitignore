@@ -227,3 +227,5 @@ CLAUDE.md
 # Local dev state (SQLite file and its WAL, local audit chain)
 evalry.db*
 evalry-audit.jsonl
+# Local trial stack (scripts/local_stack.py): throwaway signing key, logs, objects
+.evalry-local/

@@ -27,7 +27,10 @@ STUB = "def add(a, b):\n    return 0"
 
 def leftovers() -> str:
     return subprocess.run(
-        ["docker", "ps", "-aq", "--filter", "name=evalry-"], check=False, capture_output=True, text=True
+        ["docker", "ps", "-aq", "--filter", "label=evalry.runner"],
+        check=False,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
