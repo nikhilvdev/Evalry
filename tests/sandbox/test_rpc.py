@@ -21,7 +21,7 @@ GOLDEN = Path(__file__).parent.parent / "golden"
 
 def no_containers_left() -> bool:
     out = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "name=evalry-"], check=False, capture_output=True, text=True
+        ["docker", "ps", "-q", "--filter", "label=evalry.runner"], check=False, capture_output=True, text=True
     )
     return out.stdout.strip() == ""
 

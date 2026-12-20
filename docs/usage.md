@@ -233,6 +233,8 @@ uv run evalry-api
 Configuration problems are all reported at once, and secrets are never printed. For local trials use `EVALRY_ENV=dev` with
 `EVALRY_OIDC_PUBLIC_KEY_FILE`, `EVALRY_DEV_TENANTS=acme:alice` and optionally `EVALRY_OBJECT_DIR`; dev keeps state in a SQLite file (`./evalry.db`, or `EVALRY_DB_SQLITE`).
 
+To try the whole flow on one machine (dataset approval needs Postgres for `dataset-validate`, and the API needs a signed token), `uv run python scripts/local_stack.py up` starts Postgres in Docker and the API in dev mode, `project app` creates a project with an admin, an author and an approver, `token SUBJECT` mints a login, and `env` prints the variables the CLI needs. Dev only: throwaway key and passwords, never real data. `down --wipe` removes everything.
+
 | Variable | Meaning |
 | --- | --- |
 | `EVALRY_ENV` | `dev`, `staging`, `production`. Only production records official gate decisions |
