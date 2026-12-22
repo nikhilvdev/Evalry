@@ -176,6 +176,13 @@ class PostgresJobQueue:
                     "SELECT tenant_id, project_id, sum(cost_usd) FROM jobs WHERE state = 'done' GROUP BY 1, 2"
                 )
             }
+            caps = {  # the operator's per-tenant cap (latest version) beats the worker's default
+                t: int(n)
+                for t, n in conn.execute(
+                    "SELECT DISTINCT ON (tenant_id) tenant_id, quota->>'max_concurrent' FROM tenant_quotas "
+                    "WHERE quota->>'max_concurrent' IS NOT NULL ORDER BY tenant_id, version DESC"
+                )
+            }
             for row in conn.execute(
                 f"SELECT {_COLS} FROM jobs WHERE state = 'queued' ORDER BY priority, seq"
             ).fetchall():
@@ -183,7 +190,7 @@ class PostgresJobQueue:
                 lim = self._limit(scope)
                 if running.get(scope, 0) >= lim.max_concurrent or spent.get(scope, 0.0) >= lim.budget_usd:
                     continue
-                if tenant_running.get(row[0], 0) >= self._tenant_max:
+                if tenant_running.get(row[0], 0) >= caps.get(row[0], self._tenant_max):
                     continue
                 claimed = conn.execute(
                     f"UPDATE jobs SET state = 'running', attempts = attempts + 1, "
@@ -194,6 +201,13 @@ class PostgresJobQueue:
                 assert claimed is not None
                 return _job(claimed)
             return None
+
+    def queued(self, tenant_id: str) -> int:
+        with self._tx() as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM jobs WHERE tenant_id = %s AND state = 'queued'", (tenant_id,)
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def complete(self, key: str, result: SampleResult) -> None:
         """A duplicate completion is a no-op, so a job is never charged twice."""

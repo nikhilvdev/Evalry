@@ -8,6 +8,7 @@ import threading
 from datetime import datetime
 from typing import NamedTuple, Protocol
 
+from evalry.billing.quota import TenantQuota
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
@@ -17,6 +18,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
+from evalry.retention import RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 
 
@@ -111,6 +113,22 @@ class Backend(Protocol):
         ...
 
     def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]: ...
+    def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
+        """False if this version already exists (a concurrent change won; the caller re-reads and retries)."""
+        ...
+
+    def list_quotas(self, tenant_id: str) -> list[TenantQuota]:
+        """Every quota ever set for the tenant, by version."""
+        ...
+
+    def put_retention(self, tenant_id: str, project_id: str, setting: RetentionSetting) -> bool:
+        """False if this version already exists (a concurrent change won; the caller re-reads and retries)."""
+        ...
+
+    def list_retention(self, tenant_id: str, project_id: str) -> list[RetentionSetting]:
+        """Every setting ever made, by version."""
+        ...
+
     def put_calibration(self, tenant_id: str, project_id: str, record: CalibrationRecord) -> bool:
         """False if a record with this id already exists (calibrations are immutable)."""
         ...
@@ -225,6 +243,8 @@ class MemoryBackend:
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
         self._retirements: dict[tuple[str, str], dict[str, Retirement]] = {}
+        self._quotas: dict[str, dict[int, TenantQuota]] = {}
+        self._retention: dict[tuple[str, str], dict[int, RetentionSetting]] = {}
         self._worker_keys: dict[str, dict[str, WorkerKey]] = {}
         self._worker_key_revocations: dict[str, dict[str, WorkerKeyRevocation]] = {}
         self._signals: dict[tuple[str, str, str], Signal] = {}
@@ -370,6 +390,30 @@ class MemoryBackend:
             return sorted(
                 self._retirements.get((tenant_id, project_id), {}).values(), key=lambda r: r.baseline_id
             )
+
+    def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
+        with self._lock:
+            found = self._quotas.setdefault(tenant_id, {})
+            if quota.version in found:
+                return False
+            found[quota.version] = quota
+            return True
+
+    def list_quotas(self, tenant_id: str) -> list[TenantQuota]:
+        with self._lock:
+            return sorted(self._quotas.get(tenant_id, {}).values(), key=lambda q: q.version)
+
+    def put_retention(self, tenant_id: str, project_id: str, setting: RetentionSetting) -> bool:
+        with self._lock:
+            found = self._retention.setdefault((tenant_id, project_id), {})
+            if setting.version in found:
+                return False
+            found[setting.version] = setting
+            return True
+
+    def list_retention(self, tenant_id: str, project_id: str) -> list[RetentionSetting]:
+        with self._lock:
+            return sorted(self._retention.get((tenant_id, project_id), {}).values(), key=lambda s: s.version)
 
     def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
         with self._lock:

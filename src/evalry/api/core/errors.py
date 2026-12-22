@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from evalry.access import AccessError, Conflict, NotFound, PermissionDenied
+from evalry.access import AccessError, Conflict, NotFound, PermissionDenied, QuotaExceeded
 from evalry.api.core.auth import AuthError
 from evalry.log import get_logger
 
@@ -37,7 +37,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AccessError)
     async def _access(request: Request, exc: AccessError) -> JSONResponse:
-        code = {NotFound: 404, PermissionDenied: 403, Conflict: 409}.get(type(exc), 400)
+        code = {NotFound: 404, PermissionDenied: 403, Conflict: 409, QuotaExceeded: 429}.get(type(exc), 400)
         return JSONResponse({"error": str(exc)}, status_code=code)
 
     @app.exception_handler(RequestValidationError)

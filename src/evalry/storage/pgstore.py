@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from evalry.audit.chain import GENESIS, AuditEvent
+from evalry.billing.quota import TenantQuota
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
@@ -23,6 +24,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
+from evalry.retention import RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, suite_hash
 
@@ -237,6 +239,36 @@ class PostgresBackend:
                 (tenant_id, project_id),
             ).fetchall()
         return [Retirement.model_validate(r[0]) for r in rows]
+
+    def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO tenant_quotas (tenant_id, version, quota) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                (tenant_id, quota.version, Jsonb(quota.model_dump(mode="json"))),
+            ).rowcount == 1  # fmt: skip
+
+    def list_quotas(self, tenant_id: str) -> list[TenantQuota]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT quota FROM tenant_quotas WHERE tenant_id = %s ORDER BY version", (tenant_id,)
+            ).fetchall()
+        return [TenantQuota.model_validate(r[0]) for r in rows]
+
+    def put_retention(self, tenant_id: str, project_id: str, setting: RetentionSetting) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO retention_settings (tenant_id, project_id, version, setting) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (tenant_id, project_id, setting.version, Jsonb(setting.model_dump(mode="json"))),
+            ).rowcount == 1  # fmt: skip
+
+    def list_retention(self, tenant_id: str, project_id: str) -> list[RetentionSetting]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT setting FROM retention_settings WHERE tenant_id = %s AND project_id = %s ORDER BY version",
+                (tenant_id, project_id),
+            ).fetchall()
+        return [RetentionSetting.model_validate(r[0]) for r in rows]
 
     def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
         with self._tx(tenant_id) as c:

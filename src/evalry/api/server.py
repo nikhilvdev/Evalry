@@ -20,6 +20,7 @@ from evalry.access.errors import Conflict
 from evalry.api.app import create_app
 from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
 from evalry.audit.chain import AuditLog
+from evalry.billing.quota import TenantQuota
 from evalry.gates.hard import Environment
 from evalry.log import get_logger
 from evalry.scheduler.jobs import JobQueue, JobStore
@@ -245,6 +246,20 @@ def bootstrap_tenant(settings: Settings, tenant_id: str, admin_subject: str, ope
     backend, audit = build_stores(settings)
     try:
         Store(audit, backend).bootstrap_tenant(tenant_id, admin_subject, operator=operator)
+    finally:
+        if isinstance(backend, PostgresBackend):
+            backend.close()
+
+
+def set_tenant_quota(
+    settings: Settings, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str
+) -> TenantQuota:
+    """Operator action: set a tenant's limits. Never reachable over HTTP, so a tenant cannot raise its own."""
+    backend, audit = build_stores(settings)
+    try:
+        return Store(audit, backend).set_tenant_quota(
+            tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator
+        )
     finally:
         if isinstance(backend, PostgresBackend):
             backend.close()

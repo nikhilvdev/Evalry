@@ -360,3 +360,38 @@ uv run ruff format . && uv run ruff check . && uv run mypy src tests && uv run p
 
 Sandbox and Postgres tests need Docker and skip without it. Log only through `evalry.log.get_logger`. A score change fails
 `tests/golden`; update `tests/golden/expected.json` only on purpose.
+
+## Retention and legal hold
+
+Per project, a tenant admin sets how long stored run code is kept and can place a legal hold:
+
+```
+PUT  /v1/projects/{project_id}/retention        {"code_days": 90}
+PUT  /v1/projects/{project_id}/retention        {"code_days": 90, "hold": true, "reason": "case 42"}   # freeze
+PUT  /v1/projects/{project_id}/retention        {"code_days": 90}                                       # release
+POST /v1/projects/{project_id}/retention/purge  # deletes code of runs older than the window
+```
+
+- Only stored run **code** is purged. Run records, scores, gate decisions, baselines and the audit log stay, so aggregates
+  and approvals outlive the code. A purged run reads back with empty `code`.
+- A hold stops every purge until a later setting releases it. Each change is a new immutable version, audited.
+- Nothing runs the purge for you: call it from your own scheduler (for example daily). It is safe to repeat.
+- On a versioned S3 bucket, a purge leaves delete markers; add a lifecycle rule to expire old versions.
+- Deletion requests for a specific run, dataset or tenant are not built yet.
+
+
+## Tenant quotas
+
+An operator limits what one tenant can use, so it cannot starve the others. A tenant cannot change its own limits: there is no
+API route for it, only this command (same environment as `bootstrap-tenant`):
+
+```
+uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500
+```
+
+- `--max-concurrent`: jobs running at once across the tenant's projects. Workers read it from the database when they claim a
+  job; without it the worker's `--tenant-max-concurrent` default (20) applies. The dev in-process queue ignores it.
+- `--max-queued`: a run request that would push the tenant's waiting jobs over this is refused with `429` and queues nothing.
+  The check is not atomic, so two simultaneous requests can overshoot it slightly.
+- Each change is a new immutable version and is audited. The same limits again change nothing; an omitted limit is removed.
+- Not built: spend and storage quotas (spend already has per-run and per-project budgets), and binding a worker id to a login.

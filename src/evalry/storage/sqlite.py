@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from evalry.billing.quota import TenantQuota
 from evalry.datasets import DatasetEvent, DatasetItem, DatasetRecord
 from evalry.datasets.checks import CheckReport
 from evalry.evalops.disputes import Dispute, Resolution
@@ -27,6 +28,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
+from evalry.retention import RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, awaits_reference_validation, suite_hash
 
@@ -284,6 +286,20 @@ class SQLiteBackend:
         )
 
     # Worker keys belong to the tenant, not a project, so they are stored with an empty project id.
+
+    def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
+        return self._put(tenant_id, "", "quota", str(quota.version), quota)
+
+    def list_quotas(self, tenant_id: str) -> list[TenantQuota]:
+        return sorted(self._list(TenantQuota, tenant_id, "", "quota"), key=lambda q: q.version)
+
+    def put_retention(self, tenant_id: str, project_id: str, setting: RetentionSetting) -> bool:
+        return self._put(tenant_id, project_id, "retention", str(setting.version), setting)
+
+    def list_retention(self, tenant_id: str, project_id: str) -> list[RetentionSetting]:
+        return sorted(
+            self._list(RetentionSetting, tenant_id, project_id, "retention"), key=lambda s: s.version
+        )
 
     def put_worker_key(self, tenant_id: str, key: WorkerKey) -> bool:
         return self._put(tenant_id, "", "worker_key", key.worker_id, key)

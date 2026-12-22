@@ -25,6 +25,23 @@ def register(sub: Subparsers) -> None:
     )
     boot.add_argument("--operator", default=getpass.getuser())
     boot.set_defaults(handler=bootstrap_tenant)
+    quota = sub.add_parser(
+        "tenant-quota-set",
+        help="set a tenant's limits (operator action; a tenant cannot change its own). Omitted limits are removed",
+    )
+    quota.add_argument("tenant_id")
+    quota.add_argument(
+        "--max-concurrent",
+        type=int,
+        help="jobs running at once across the tenant (default: the worker's cap)",
+    )
+    quota.add_argument(
+        "--max-queued",
+        type=int,
+        help="jobs waiting in the queue; a run that would exceed it is refused (429)",
+    )
+    quota.add_argument("--operator", default=getpass.getuser())
+    quota.set_defaults(handler=set_quota)
 
 
 def migrate_database(args: argparse.Namespace) -> int:
@@ -54,4 +71,26 @@ def bootstrap_tenant(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"tenant {args.tenant_id!r} created with admin {args.admin_subject!r}")
+    return 0
+
+
+def set_quota(args: argparse.Namespace) -> int:
+    """Exit 0 = set (or already set), 2 = refused. Uses the same environment variables as the server."""
+    from pydantic import ValidationError
+
+    from evalry.access import Conflict
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import set_tenant_quota as apply_quota
+
+    try:
+        q = apply_quota(
+            load_settings(os.environ), args.tenant_id,
+            max_concurrent=args.max_concurrent, max_queued=args.max_queued, operator=args.operator,
+        )  # fmt: skip
+    except (ConfigError, Conflict, psycopg.Error, ValidationError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(
+        f"tenant {args.tenant_id!r} quota v{q.version}: max_concurrent={q.max_concurrent} max_queued={q.max_queued}"
+    )
     return 0

@@ -1,9 +1,12 @@
 """Run records and gate decisions. Both are immutable; a run's code goes to object storage when one is configured."""
 
+from datetime import UTC, datetime
+
 from evalry.access.errors import Conflict, NotFound
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
 from evalry.gates.hard import GateDecision
+from evalry.retention import current, expired
 from evalry.schemas import RunRecord
 from evalry.storage.objects import ObjectError
 
@@ -54,6 +57,11 @@ class RunsMixin(ScopedBase):
                 results.append(r)
                 continue
             blob = objects.get(t, project_id, r.code_digest)
+            if blob is None and expired(
+                current(self._b.list_retention(t, project_id)), record.started_at, datetime.now(UTC)
+            ):
+                results.append(r)  # purged by retention: the score stays, the code is gone
+                continue
             if blob is None:
                 raise ObjectError(
                     f"Code {r.code_digest} for run {record.run_id!r} is missing from object storage."
