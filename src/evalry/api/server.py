@@ -18,7 +18,8 @@ from fastapi import FastAPI
 from evalry.access import Store
 from evalry.access.errors import Conflict
 from evalry.api.app import create_app
-from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier
+from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier, Verifier, VerifierChain
+from evalry.api.core.saml import SamlConfig, SamlService, load_certs
 from evalry.audit.chain import AuditLog
 from evalry.billing.quota import TenantQuota
 from evalry.gates.hard import Environment
@@ -41,6 +42,19 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class SamlSettings:
+    idp_entity_id: str
+    idp_sso_url: str
+    idp_cert_file: Path
+    sp_entity_id: str
+    acs_url: str
+    token_key_file: Path
+    tenant: str | None
+    tenant_attribute: str | None
+    token_ttl_s: int
+
+
+@dataclass(frozen=True)
 class Settings:
     environment: Environment
     issuer: str
@@ -60,6 +74,7 @@ class Settings:
     s3_endpoint: str | None = None
     s3_keys: tuple[str, str] | None = None
     sqlite_path: Path | None = None
+    saml: SamlSettings | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -132,6 +147,29 @@ def load_settings(env: Mapping[str, str]) -> Settings:
                     break
                 dev_tenants.append((tenant, admin))
 
+    saml: SamlSettings | None = None
+    if get(
+        "EVALRY_SAML_IDP_ENTITY_ID"
+    ):  # SAML is on when the identity provider is named; then everything else is required
+        names = ("IDP_ENTITY_ID", "IDP_SSO_URL", "IDP_CERT_FILE", "SP_ENTITY_ID", "ACS_URL", "TOKEN_KEY_FILE")
+        missing = [f"EVALRY_SAML_{n}" for n in names if not get(f"EVALRY_SAML_{n}")]
+        ttl = get("EVALRY_SAML_TOKEN_TTL_S") or "900"
+        if missing:
+            problems.append(f"SAML sign-in needs {', '.join(missing)} as well.")
+        if bool(get("EVALRY_SAML_TENANT")) == bool(get("EVALRY_SAML_TENANT_ATTRIBUTE")):
+            problems.append(
+                "Set exactly one of EVALRY_SAML_TENANT (every user belongs to it) or EVALRY_SAML_TENANT_ATTRIBUTE."
+            )
+        if not ttl.isdigit():
+            problems.append("EVALRY_SAML_TOKEN_TTL_S must be a number of seconds.")
+        if not missing and ttl.isdigit():
+            saml = SamlSettings(
+                idp_entity_id=env["EVALRY_SAML_IDP_ENTITY_ID"], idp_sso_url=env["EVALRY_SAML_IDP_SSO_URL"],
+                idp_cert_file=Path(env["EVALRY_SAML_IDP_CERT_FILE"]), sp_entity_id=env["EVALRY_SAML_SP_ENTITY_ID"],
+                acs_url=env["EVALRY_SAML_ACS_URL"], token_key_file=Path(env["EVALRY_SAML_TOKEN_KEY_FILE"]),
+                tenant=get("EVALRY_SAML_TENANT"), tenant_attribute=get("EVALRY_SAML_TENANT_ATTRIBUTE"), token_ttl_s=int(ttl),
+            )  # fmt: skip
+
     port_text = get("EVALRY_PORT") or "8000"
     if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
         problems.append("EVALRY_PORT must be a number from 1 to 65535.")
@@ -159,6 +197,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         s3_endpoint=get("EVALRY_S3_ENDPOINT"),
         s3_keys=(access_key, secret_key) if bucket and access_key and secret_key else None,
         sqlite_path=Path(sqlite) if sqlite else None,
+        saml=saml,
     )
 
 
@@ -216,6 +255,16 @@ def build_app(settings: Settings) -> FastAPI:
         keys=_keys(settings),
         tenant_claim=settings.tenant_claim,
     )
+    saml = _saml_service(settings, audit)
+    chain: Verifier = verifier
+    if saml is not None:  # tokens minted after a SAML sign-in are checked against Evalry's own key and issuer
+        chain = VerifierChain(
+            verifier,
+            TokenVerifier(
+                issuer=saml.config.token_issuer, audience=saml.config.token_audience,
+                keys=StaticKeys(saml.public_key), tenant_claim=settings.tenant_claim,
+            ),
+        )  # fmt: skip
     queue_for: Callable[[str], JobStore]
     if settings.db_app_dsn:
         pg_queue = PostgresJobQueue(
@@ -229,10 +278,30 @@ def build_app(settings: Settings) -> FastAPI:
         queue_for=queue_for,
         store=store,
         audit=audit,
-        verifier=verifier,
+        verifier=chain,
         environment=settings.environment,
         gate_key=settings.gate_key,
+        saml=saml,
     )
+
+
+def _saml_service(settings: Settings, audit: AuditLog) -> SamlService | None:
+    if settings.saml is None:
+        return None
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    cfg = settings.saml
+    try:
+        service_config = SamlConfig(
+            idp_entity_id=cfg.idp_entity_id, idp_sso_url=cfg.idp_sso_url, idp_certs=load_certs(cfg.idp_cert_file.read_bytes()),
+            sp_entity_id=cfg.sp_entity_id, acs_url=cfg.acs_url, token_issuer=cfg.sp_entity_id, token_audience=settings.audience,
+            tenant=cfg.tenant, tenant_attribute=cfg.tenant_attribute, tenant_claim=settings.tenant_claim,
+            token_ttl_s=cfg.token_ttl_s,
+        )  # fmt: skip
+        key = load_pem_private_key(cfg.token_key_file.read_bytes(), password=None)
+        return SamlService(service_config, key, audit=audit)
+    except (ValueError, TypeError, OSError) as e:
+        raise ConfigError(f"SAML sign-in is configured but cannot start: {e}") from e
 
 
 def bootstrap_tenant(settings: Settings, tenant_id: str, admin_subject: str, operator: str) -> None:

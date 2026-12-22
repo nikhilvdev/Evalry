@@ -15,10 +15,11 @@ from fastapi import FastAPI
 
 from evalry.access import Store
 from evalry.api import contract
-from evalry.api.core.auth import TokenVerifier
+from evalry.api.core.auth import Verifier
 from evalry.api.core.deps import AppContext
 from evalry.api.core.errors import install_error_handlers
 from evalry.api.core.middleware import install_middleware
+from evalry.api.core.saml import SamlService
 from evalry.api.routers import ROUTERS
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment
@@ -29,10 +30,11 @@ def create_app(
     *,
     store: Store,
     audit: AuditLog,
-    verifier: TokenVerifier,
+    verifier: Verifier,
     environment: Environment,
     gate_key: bytes | None,
     queue_for: Callable[[str], JobStore] | None = None,
+    saml: SamlService | None = None,
 ) -> FastAPI:
     """``queue_for(tenant_id)`` returns the job queue bound to that tenant. Default: one in-process queue, so a worker must
     share this process (tests); a real deployment passes the PostgreSQL queue and runs ``evalry worker`` separately."""
@@ -55,6 +57,7 @@ def create_app(
         environment=environment,
         gate_key=gate_key,
         queue_for=queue_for,
+        saml=saml,
     )
     install_middleware(app)
     install_error_handlers(app)

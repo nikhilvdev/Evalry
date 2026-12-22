@@ -14,6 +14,7 @@ from evalry.api.routers import (
     projects,
     retention,
     runs,
+    saml,
     suites,
     worker_keys,
 )
@@ -26,6 +27,7 @@ ROUTERS: list[APIRouter] = [
     baselines.router,
     worker_keys.router,
     retention.router,
+    saml.router,
     audit.router,
     datasets.router,
     judges.router,

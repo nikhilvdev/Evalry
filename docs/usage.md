@@ -395,3 +395,57 @@ uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500
   The check is not atomic, so two simultaneous requests can overshoot it slightly.
 - Each change is a new immutable version and is audited. The same limits again change nothing; an omitted limit is removed.
 - Not built: spend and storage quotas (spend already has per-run and per-project budgets), and binding a worker id to a login.
+
+## Plugins and interface versions
+
+A plugin is a Python package that registers an entry point in the `evalry.plugins` group. The entry point resolves to an object
+with a `manifest` naming the plugin, its kind (`generator`, `grader`, `language-profile`, `source`, `sink`) and the interface
+version it targets:
+
+```python
+manifest = {"name": "acme-lint", "kind": "grader", "interface": "1.0"}
+```
+
+`uv run evalry plugins` loads everything installed and lists what was accepted or refused (exit 2 if any was refused, so a deploy
+check can fail on it). A plugin is refused, with a reason that says what to do, when its interface major version differs from the
+platform's, when it needs a newer minor than the platform provides, when its manifest is missing or invalid, when it fails to
+import, or when its kind and name are already taken. Current interface versions are in `evalry.plugins.INTERFACE_VERSIONS`.
+
+Limits: loading imports the plugin inside the Evalry process, so install only plugins you trust (the plan's per-plugin sandbox
+with declared permissions is not built), and the engine does not yet consume accepted plugins: generators, graders and the rest
+are still wired in code.
+
+## SAML sign-in
+
+Besides OIDC bearer tokens, Evalry can act as a SAML 2.0 service provider (SP-initiated, HTTP-Redirect request, HTTP-POST
+response). After a valid assertion it mints a short-lived token that the API accepts like any other; roles still come from the
+subject (the assertion's `NameID`), exactly as with OIDC.
+
+Turn it on by naming the identity provider (all of these are then required; `evalry-api` startup lists anything missing):
+
+| Variable | Meaning |
+| --- | --- |
+| `EVALRY_SAML_IDP_ENTITY_ID`, `EVALRY_SAML_IDP_SSO_URL` | The identity provider's entity id and https sign-on URL |
+| `EVALRY_SAML_IDP_CERT_FILE` | PEM with its signing certificate(s); several let it roll keys without downtime |
+| `EVALRY_SAML_SP_ENTITY_ID`, `EVALRY_SAML_ACS_URL` | This service's entity id and its public `https://.../saml/acs` URL |
+| `EVALRY_SAML_TOKEN_KEY_FILE` | PEM private key (EC P-256 or RSA) that signs the minted tokens; keep it secret |
+| `EVALRY_SAML_TENANT` **or** `EVALRY_SAML_TENANT_ATTRIBUTE` | One tenant for every user, or the SAML attribute that names the user's tenant |
+| `EVALRY_SAML_TOKEN_TTL_S` | Token lifetime, 60 to 3600 seconds (default 900) |
+
+Give the identity provider's administrator `GET /saml/metadata` (or the entity id and ACS URL), and ask for: assertions
+signed with SHA-256 or better, `NameID` set to the user's stable id (the same value you grant roles to), an
+`AuthnStatement`, audience `EVALRY_SAML_SP_ENTITY_ID`, and the tenant attribute if you use one.
+
+Users start at `GET /saml/login`. A successful sign-in returns `{"access_token": ..., "expires_in": ...}` from `POST /saml/acs`;
+send the token as `Authorization: Bearer`. Every sign-in is audited (`auth.signed_in`). A refused response gets one generic 401;
+the reason is in the logs (logger `evalry.saml`), never the assertion's contents.
+
+What is checked: the pinned certificate's signature (only the signed XML is read, which defeats signature wrapping), no DTDs
+or entities, issuer, audience, recipient, validity window, an authentication statement, and that the response answers a
+sign-in this server started. Each request and assertion works once. Not supported: encrypted assertions, signed AuthnRequests,
+single logout, IdP-initiated sign-in.
+
+Limits: the replay cache is in memory, so with several API instances a response could be replayed once per instance within its
+short validity (move it to the database first); the token is returned as JSON, so a browser app must collect it itself; there is
+no session revocation, so keep the lifetime short. Tested against a simulated identity provider only, not yet a real one
+(Okta, Entra ID, Keycloak): do that in staging before relying on it.

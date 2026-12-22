@@ -43,6 +43,7 @@ ADMIN_PASSWORD, APP_PASSWORD, WORKER_PASSWORD = (
 class PgServer:
     host: str
     port: int
+    container: str = ""
 
     def dsn(self, user: str, password: str, db: str = "postgres") -> str:
         return f"host={self.host} port={self.port} user={user} password={password} dbname={db}"
@@ -71,7 +72,7 @@ def pg_server() -> Iterator[PgServer]:
         port_line = subprocess.run(
             ["docker", "port", name, "5432/tcp"], check=True, capture_output=True, text=True
         ).stdout
-        server = PgServer("127.0.0.1", int(port_line.splitlines()[0].rsplit(":", 1)[1]))
+        server = PgServer("127.0.0.1", int(port_line.splitlines()[0].rsplit(":", 1)[1]), name)
         deadline = time.monotonic() + 40
         while True:
             try:

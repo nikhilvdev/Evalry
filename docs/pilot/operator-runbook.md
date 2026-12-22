@@ -301,3 +301,29 @@ uv run evalry dataset-validate --name worker@runner-1
 | `dataset-validate` prints "a known-good check failed in the sandbox" or "Docker could not run the container" | The sandbox is not working (Docker down, image missing, node out of resources). Nothing was recorded; fix the node, the waiting versions are retried |
 | A dataset fails reference validation with "the stored items do not match the hash" | The stored items changed after creation. Do not use the version; restore it from backup and treat it as an incident |
 | Tests that print or loop forever | They are cut to a short tail and killed at the timeout; the container is removed |
+
+## Quarterly restore drill (plan §17)
+
+Restores are tested every quarter, against a **copy**, never production. Targets in the plan (to confirm): metadata database
+RPO 15 min and RTO 4 h; audit log RPO 0 and RTO 24 h; artifacts RPO and RTO 24 h.
+
+1. Note the time (this starts the RTO clock) and restore the latest backup, or a point in time, into a **new** database.
+2. Restore the object store (or its versioned bucket) to the same point in time.
+3. Verify the copy. The login must be a superuser or `BYPASSRLS` on the copy, because the check reads across tenants:
+
+   ```
+   export EVALRY_RESTORE_DSN='host=... dbname=restored user=... password=...'
+   export EVALRY_S3_BUCKET=...   # or EVALRY_OBJECT_DIR; the restored object store
+   uv run evalry restore-verify --incident-at 2026-12-22T09:30:00+00:00 --rpo-minutes 15
+   ```
+
+   It checks that every migration is applied unchanged, the immutability triggers are enabled and row-level security is
+   forced, every tenant's audit chain verifies, and every run's stored code is present (code purged by a retention policy is
+   not counted as lost). It prints the newest restored event and the data-loss window against `--incident-at`. Exit 0 means
+   verified, 2 means do not use this copy.
+4. Stop the clock when it exits 0. That elapsed time is your measured RTO: record it with the data-loss window and the date.
+
+`tests/unit/storage/test_restore_drill.py` rehearses steps 1 and 3 on every test run (a real `pg_dump` and `pg_restore`, then
+a tampered audit event, a disabled trigger, lost row-level security and a missing object, each of which must be caught).
+Not covered: that your backup system exists and is continuous, that the audit log is on write-once storage, and the object
+store restore itself. Those are infrastructure you set up and test with this drill.
