@@ -9,8 +9,8 @@ import evalry
 TESTS = Path(__file__).resolve().parents[2]
 UNIT = TESTS / "unit"
 SRC = Path(evalry.__file__).parent
-# Folders of unit tests that are not a source package: guards on the layout itself, and the public v1 schema module.
-EXTRA = {"architecture", "schemas"}
+# Folders of unit tests that are not a source package: guards on the layout itself, and the single-module ``log`` and ``schemas``.
+EXTRA = {"architecture", "log", "schemas"}
 
 
 def all_test_files() -> list[Path]:

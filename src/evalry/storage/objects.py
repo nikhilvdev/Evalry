@@ -35,6 +35,10 @@ class ObjectStore(Protocol):
         """The bytes, or None if absent. Raises ObjectError if what is stored does not hash to ``digest``."""
         ...
 
+    def delete(self, tenant_id: str, project_id: str, digest: str) -> bool:
+        """Remove the object (retention purge). False if it was already absent."""
+        ...
+
 
 def _key(tenant_id: str, project_id: str, digest: str | None = None) -> str:
     for name, value in (("tenant_id", tenant_id), ("project_id", project_id)):
@@ -76,6 +80,13 @@ class FileObjectStore:
         except FileNotFoundError:
             return None
 
+    def delete(self, tenant_id: str, project_id: str, digest: str) -> bool:
+        try:
+            (self.root / _key(tenant_id, project_id, digest)).unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
 
 class S3ObjectStore:
     """``client`` is a boto3 S3 client; the bucket must exist with versioning and server-side encryption set by the operator."""
@@ -95,6 +106,13 @@ class S3ObjectStore:
         except self.client.exceptions.NoSuchKey:
             return None
         return _verified(bytes(body.read()), digest)
+
+    def delete(self, tenant_id: str, project_id: str, digest: str) -> bool:
+        key = _key(tenant_id, project_id, digest)
+        # shortcut: on a versioned bucket this leaves a delete marker; expire old versions with a lifecycle rule.
+        existed = self.get(tenant_id, project_id, digest) is not None
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+        return existed
 
 
 def objects_from_env(env: Mapping[str, str]) -> ObjectStore | None:

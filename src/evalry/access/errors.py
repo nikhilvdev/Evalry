@@ -15,3 +15,7 @@ class PermissionDenied(AccessError):
 
 class Conflict(AccessError):
     """Results, decisions and suite versions are immutable: a record with this id already exists."""
+
+
+class QuotaExceeded(AccessError):
+    """The tenant is over a limit its operator set (for example too many queued jobs). Wait for work to finish, or ask the operator."""

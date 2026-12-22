@@ -4,7 +4,7 @@ import hashlib
 from collections import Counter
 from datetime import UTC, datetime
 
-from evalry.access import Action, Conflict, NotFound, ScopedStore
+from evalry.access import Action, Conflict, NotFound, QuotaExceeded, ScopedStore
 from evalry.api.core.deps import AppContext
 from evalry.api.schemas.runs import RunRequest, RunStatus
 from evalry.scheduler.jobs import Job, JobStore, Priority, State
@@ -70,8 +70,18 @@ def request_run(
             f"Run {run_id!r} for suite {body.suite_version!r} and generator {body.generator!r} is already recorded and "
             "immutable. Use a different generator name to run it again."
         )
+    queue = ctx.queue_for(scope.tenant_id)
+    quota = scope.tenant_quota()
+    if quota and quota.max_queued is not None:
+        wanted = len(tasks) * body.samples
+        waiting = queue.queued(scope.tenant_id)
+        if waiting + wanted > quota.max_queued:
+            raise QuotaExceeded(
+                f"This run adds {wanted} jobs to the {waiting} already waiting, over your tenant's limit of {quota.max_queued} "
+                "queued jobs. Wait for queued jobs to finish, run fewer samples, or ask your platform operator to raise the limit."
+            )
     jobs = submit_run(
-        ctx.queue_for(scope.tenant_id), tasks, project_id=project_id, suite_version=body.suite_version,
+        queue, tasks, project_id=project_id, suite_version=body.suite_version,
         generator_hash=generator_hash, samples=body.samples, priority=Priority[body.priority.upper()],
         audit=ctx.audit, actor=scope.subject, tenant_id=scope.tenant_id, run_id=run_id,
         dataset=dataset, held_out_ids=held_ids,

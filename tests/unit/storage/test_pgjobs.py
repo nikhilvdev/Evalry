@@ -5,6 +5,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from evalry.billing.quota import TenantQuota
 from evalry.cli import main
 from evalry.scheduler.jobs import Job, Priority, ProjectLimits, Stage, State, job_key
 from evalry.scheduler.worker import work
@@ -12,6 +13,7 @@ from evalry.schemas import SampleResult, Task
 from evalry.storage.pgjobs import PostgresJobQueue
 from evalry.storage.pgstore import PostgresBackend, UnsafeConnection
 from tests.conftest import PgDb
+from tests.helpers.regression_runs import NOW
 
 
 def job(task: str = "t", sample: int = 0, tenant: str = "acme", project: str = "app", **kw: object) -> Job:
@@ -526,3 +528,26 @@ def test_the_worker_refuses_a_tenant_cap_below_one(
     monkeypatch.setenv("EVALRY_DB_WORKER_DSN", "host=127.0.0.1 port=1 dbname=none")  # never reached
     assert main(["worker", "--once", "--replies", str(replies), "--tenant-max-concurrent", "0"]) == 2
     assert "--tenant-max-concurrent must be at least 1" in capsys.readouterr().err
+
+
+def test_an_operator_quota_caps_one_tenant_and_queued_counts_waiting_jobs(db: PgDb) -> None:
+    pg = PostgresBackend(db.app_dsn, admin_dsn=db.admin_dsn)
+    try:
+        pg.put_quota(
+            "acme", TenantQuota(version=1, max_concurrent=1, max_queued=None, set_by="ops", set_at=NOW)
+        )
+    finally:
+        pg.close()
+    roomy = ProjectLimits(max_concurrent=10)
+    q = worker(db, limits={("acme", "app"): roomy, ("globex", "app"): roomy}, tenant_max_concurrent=5)
+    try:
+        enqueue(db, job("a1"), job("a2"), job("g1", tenant="globex"), job("g2", tenant="globex"))
+        claimed = [q.claim() for _ in range(4)]
+        assert sorted(j.task_id for j in claimed if j) == [
+            "a1",
+            "g1",
+            "g2",
+        ]  # acme capped at 1, globex at the default
+        assert (q.queued("acme"), q.queued("globex")) == (1, 0)
+    finally:
+        q.close()

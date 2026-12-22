@@ -112,6 +112,9 @@ class JobStore(Protocol):
     def run_jobs(self, run_id: str) -> list[Job]: ...
     def spent(self, project_id: str, tenant_id: str = "local") -> float: ...
     def blocked_by_budget(self, project_id: str, tenant_id: str = "local") -> list[Job]: ...
+    def queued(self, tenant_id: str) -> int:
+        """Jobs of this tenant waiting to run, for the queue-depth quota."""
+        ...
 
 
 class JobQueue:
@@ -120,14 +123,16 @@ class JobQueue:
         limits: dict[tuple[str, str], ProjectLimits] | None = None,
         *,
         tenant_max_concurrent: int = DEFAULT_TENANT_CONCURRENCY,
+        tenant_caps: dict[str, int] | None = None,
     ) -> None:
         """``limits`` is keyed by (tenant_id, project_id); a scope without an entry gets the defaults. A tenant never has more
-        than ``tenant_max_concurrent`` jobs running, whatever its projects allow."""
+        than ``tenant_max_concurrent`` jobs running, whatever its projects allow, unless ``tenant_caps`` gives it its own cap."""
         if tenant_max_concurrent < 1:
             raise ValueError(
                 "tenant_max_concurrent must be at least 1, or no job of any tenant could ever run."
             )
         self._tenant_max = tenant_max_concurrent
+        self._tenant_caps = tenant_caps or {}
         self._jobs: dict[str, Job] = {}
         self._order: dict[str, int] = {}  # submission order, so equal priorities run FIFO
         self._seq = count()
@@ -170,7 +175,7 @@ class JobQueue:
                 lim = self._limit(scope)
                 if running.get(scope, 0) >= lim.max_concurrent:
                     continue
-                if tenant_running.get(j.tenant_id, 0) >= self._tenant_max:
+                if tenant_running.get(j.tenant_id, 0) >= self._tenant_caps.get(j.tenant_id, self._tenant_max):
                     continue
                 if self._spent.get(scope, 0.0) >= lim.budget_usd:
                     continue
@@ -206,6 +211,10 @@ class JobQueue:
                 j.state = State.QUEUED if j.attempts < j.max_attempts else State.FAILED
                 j.error = j.error or "worker died while running this job"
             return len(stuck)
+
+    def queued(self, tenant_id: str) -> int:
+        with self._lock:
+            return sum(j.tenant_id == tenant_id and j.state is State.QUEUED for j in self._jobs.values())
 
     def running(self) -> int:
         with self._lock:

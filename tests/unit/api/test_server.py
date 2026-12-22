@@ -292,3 +292,84 @@ def test_a_database_outage_is_a_503_that_does_not_leak_the_dsn(
     assert r.status_code == 503 and r.headers["Retry-After"] == "5"
     assert r.json() == {"error": "The database is unavailable. Try again shortly."}
     assert "app-test-pw" not in r.text
+
+
+# -- SAML sign-in configuration -------------------------------------------------------------------------------------------
+
+
+def saml_env(tmp_path: Path, key_file: Path, idp: Any, **extra: str) -> dict[str, str]:
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from tests.helpers.saml import ACS, IDP, SP, SSO
+
+    cert, token_key = tmp_path / "idp.pem", tmp_path / "token-key.pem"
+    cert.write_bytes(idp.cert_pem)
+    token_key.write_bytes(
+        ec.generate_private_key(ec.SECP256R1()).private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        )
+    )
+    return dev_env(
+        key_file, EVALRY_DEV_TENANTS="acme:alice@example.com", EVALRY_SAML_IDP_ENTITY_ID=IDP, EVALRY_SAML_IDP_SSO_URL=SSO,
+        EVALRY_SAML_IDP_CERT_FILE=str(cert), EVALRY_SAML_SP_ENTITY_ID=SP, EVALRY_SAML_ACS_URL=ACS,
+        EVALRY_SAML_TOKEN_KEY_FILE=str(token_key), EVALRY_SAML_TENANT="acme", **extra,
+    )  # fmt: skip
+
+
+def test_saml_is_off_unless_an_identity_provider_is_named_and_then_everything_is_required(
+    key_file: Path,
+) -> None:
+    assert load_settings(dev_env(key_file)).saml is None
+    with pytest.raises(ConfigError) as e:
+        load_settings(dev_env(key_file, EVALRY_SAML_IDP_ENTITY_ID="https://idp.example.com"))
+    msg = str(e.value)
+    for needle in (
+        "EVALRY_SAML_IDP_SSO_URL",
+        "EVALRY_SAML_IDP_CERT_FILE",
+        "EVALRY_SAML_ACS_URL",
+        "EVALRY_SAML_TOKEN_KEY_FILE",
+        "EVALRY_SAML_TENANT",
+    ):
+        assert needle in msg
+
+
+def test_a_server_with_saml_signs_users_in_and_still_accepts_oidc_tokens(
+    tmp_path: Path, key_file: Path, private_key: Any
+) -> None:
+    from tests.helpers.saml import build_response, make_idp, relay_state_from, request_id_from
+
+    idp = make_idp()
+    client = TestClient(build_app(load_settings(saml_env(tmp_path, key_file, idp))), follow_redirects=False)
+    login = client.get("/saml/login")
+    rid, state = request_id_from(login.headers["location"]), relay_state_from(login.headers["location"])
+    r = client.post(
+        "/saml/acs", headers={"content-type": "application/x-www-form-urlencoded"},
+        content=f"SAMLResponse={build_response(idp, rid).replace('+', '%2B')}&RelayState={state}",
+    )  # fmt: skip
+    assert r.status_code == 200, r.text
+    saml_token = {"Authorization": "Bearer " + r.json()["access_token"]}
+    assert (
+        client.post("/v1/projects", json={"project_id": "from-saml"}, headers=saml_token).status_code == 201
+    )
+    assert (
+        client.post(
+            "/v1/projects",
+            json={"project_id": "from-oidc"},
+            headers=token(private_key, "alice@example.com", "acme"),
+        ).status_code
+        == 201
+    )
+    assert (
+        client.get("/v1/projects/from-saml/runs", headers={"Authorization": "Bearer nonsense"}).status_code
+        == 401
+    )
+
+
+def test_a_saml_setup_that_cannot_start_says_why(tmp_path: Path, key_file: Path) -> None:
+    from tests.helpers.saml import make_idp
+
+    env = saml_env(tmp_path, key_file, make_idp())
+    with pytest.raises(ConfigError, match="cannot start"):
+        build_app(load_settings({**env, "EVALRY_SAML_IDP_CERT_FILE": str(tmp_path / "missing.pem")}))
+    with pytest.raises(ConfigError, match="https"):
+        build_app(load_settings({**env, "EVALRY_SAML_IDP_SSO_URL": "http://idp.example.com/sso"}))

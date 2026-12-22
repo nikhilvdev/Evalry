@@ -40,6 +40,10 @@ TAGS: list[dict[str, str]] = [
         "description": "The public keys of the workers a tenant trusts to vouch for held-out results. Tenant admins register and revoke them.",
     },
     {
+        "name": "retention",
+        "description": "How long a project keeps raw run code, and the legal hold that freezes it. Tenant admins change it.",
+    },
+    {
         "name": "audit",
         "description": "The tenant's hash-chained audit log, exported as a signed bundle that can be checked offline.",
     },
@@ -98,6 +102,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_worker_key": ("worker-keys", "Revoke a worker's key"),
     "list_worker_keys": ("worker-keys", "List worker keys"),
     "get_worker_key": ("worker-keys", "Get a worker key"),
+    "get_retention": ("retention", "Get the retention policy"),
+    "set_retention": ("retention", "Set the retention window and legal hold"),
+    "purge_retention": ("retention", "Purge expired run code"),
     "export_audit": ("audit", "Export the audit chain"),
     "record_gate_decision": ("gates", "Record a gate decision"),
     "record_regression_decision": ("gates", "Record a regression gate decision"),

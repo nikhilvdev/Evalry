@@ -66,7 +66,12 @@ class TokenVerifier:
                 leeway=self._leeway,
                 options={"require": ["exp", "iss", "aud", "sub"]},
             )
-        except (jwt.PyJWTError, ValueError, OSError) as e:
+        except (
+            jwt.PyJWTError,
+            ValueError,
+            TypeError,
+            OSError,
+        ) as e:  # TypeError: the token's algorithm does not fit the key
             # One generic message: detail would help an attacker tune a forged token, and the cause goes to the log.
             raise AuthError("The access token is missing, invalid or expired. Sign in again.") from e
         subject, tenant = claims["sub"], claims.get(self._tenant_claim)
@@ -75,3 +80,23 @@ class TokenVerifier:
                 f"The access token has no usable subject or {self._tenant_claim!r} claim. Contact your admin."
             )
         return Principal(subject=subject, tenant_id=tenant)
+
+
+class Verifier(Protocol):
+    def verify(self, token: str) -> Principal: ...
+
+
+class VerifierChain:
+    """Accept a token that any one verifier accepts: the identity provider's OIDC tokens and the ones Evalry mints after a SAML
+    sign-in. Each verifier checks its own issuer and key, so a token from one source can never pass as the other."""
+
+    def __init__(self, *verifiers: Verifier) -> None:
+        self._verifiers = verifiers
+
+    def verify(self, token: str) -> Principal:
+        for v in self._verifiers:
+            try:
+                return v.verify(token)
+            except AuthError:
+                continue
+        raise AuthError("The access token is missing, invalid or expired. Sign in again.")

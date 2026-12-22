@@ -13,6 +13,8 @@ from evalry.access.scoped.judges import JudgesMixin
 from evalry.access.scoped.labeling import LabelingMixin
 from evalry.access.scoped.monitoring import MonitoringMixin
 from evalry.access.scoped.projects import ProjectsMixin
+from evalry.access.scoped.quotas import QuotasMixin
+from evalry.access.scoped.retention import RetentionMixin
 from evalry.access.scoped.runs import RunsMixin
 from evalry.access.scoped.suites import SuitesMixin
 from evalry.access.scoped.worker_keys import WorkerKeysMixin
@@ -21,6 +23,8 @@ from evalry.access.scoped.worker_keys import WorkerKeysMixin
 class ScopedStore(
     ProjectsMixin,
     RunsMixin,
+    RetentionMixin,
+    QuotasMixin,
     SuitesMixin,
     BaselinesMixin,
     WorkerKeysMixin,

@@ -11,7 +11,8 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 
 from evalry.access import ScopedStore, Store
-from evalry.api.core.auth import AuthError, TokenVerifier
+from evalry.api.core.auth import AuthError, Verifier
+from evalry.api.core.saml import SamlService
 from evalry.audit.chain import AuditLog
 from evalry.gates.hard import Environment
 from evalry.log import get_logger
@@ -26,10 +27,11 @@ class AppContext:
 
     store: Store
     audit: AuditLog
-    verifier: TokenVerifier
+    verifier: Verifier
     environment: Environment
     gate_key: bytes | None
     queue_for: Callable[[str], JobStore]  # the job queue bound to a tenant
+    saml: SamlService | None = None  # set only when SAML sign-in is configured
 
 
 def get_context(request: Request) -> AppContext:
