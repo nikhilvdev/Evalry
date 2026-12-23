@@ -39,3 +39,18 @@ def test_retention_versions_are_stored_once_in_order_and_per_project(tenants: Ba
     assert tenants.put_retention("acme", "app", setting(2, None))
     assert [(s.version, s.code_days) for s in tenants.list_retention("acme", "app")] == [(1, 30), (2, None)]
     assert tenants.list_retention("globex", "app") == []
+
+
+def test_tenants_projects_and_deletion_records_behave_the_same_on_every_backend(tenants: Backend) -> None:
+    from evalry.retention import ContentDeletion
+    from tests.helpers.records import run
+
+    assert {"acme", "globex"} <= set(tenants.list_tenants())
+    assert tenants.list_projects("acme") == ["app"] and tenants.list_projects("nobody") == []
+    tenants.put_run("acme", "app", run("r1"))
+    first = ContentDeletion(run_id="r1", requested_by="admin", requested_at=NOW, reason="ticket 1", objects=2)
+    assert tenants.put_deletion("acme", "app", first)
+    assert not tenants.put_deletion(
+        "acme", "app", first.model_copy(update={"reason": "other"})
+    )  # the first record stands
+    assert tenants.list_deletions("acme", "app") == [first] and tenants.list_deletions("globex", "app") == []

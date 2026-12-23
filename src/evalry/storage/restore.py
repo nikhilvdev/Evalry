@@ -129,23 +129,45 @@ def _audit(c: psycopg.Connection, report: RestoreReport) -> None:
             report.newest_event = events[-1].ts
 
 
+def _rows(
+    c: psycopg.Connection, table: str, column: str, tenant: str, project: str
+) -> list[tuple[dict[str, str]]]:
+    """Rows of a per-project table, or none if the restore is older than the migration that created it (the migration check
+    already reports that). ``table`` and ``column`` are our own constants, never input."""
+    try:
+        return c.execute(
+            f"SELECT {column} FROM {table} WHERE tenant_id = %s AND project_id = %s",
+            (tenant, project),
+        ).fetchall()
+    except psycopg.errors.UndefinedTable:
+        c.rollback()
+        return []
+
+
 def _objects(c: psycopg.Connection, report: RestoreReport, objects: ObjectStore | None) -> None:
     runs = c.execute("SELECT tenant_id, project_id, record FROM runs ORDER BY 1, 2, run_id").fetchall()
     report.runs = len(runs)
     if objects is None:
         return
     policy: dict[tuple[str, str], RetentionSetting | None] = {}
+    deleted: dict[tuple[str, str], set[str]] = {}
     now = datetime.now().astimezone()
     for tenant, project, record in runs:
         run = RunRecord.model_validate(record)
         if (tenant, project) not in policy:
-            found = c.execute(
-                "SELECT setting FROM retention_settings WHERE tenant_id = %s AND project_id = %s",
-                (tenant, project),
-            ).fetchall()
-            policy[(tenant, project)] = current([RetentionSetting.model_validate(r[0]) for r in found])
+            policy[(tenant, project)] = current(
+                [
+                    RetentionSetting.model_validate(r[0])
+                    for r in _rows(c, "retention_settings", "setting", tenant, project)
+                ]
+            )
+            deleted[(tenant, project)] = {
+                r[0]["run_id"] for r in _rows(c, "content_deletions", "deletion", tenant, project)
+            }
         if expired(policy[(tenant, project)], run.started_at, now + timedelta(seconds=1)):
             continue  # purged on purpose by the retention policy, not lost
+        if run.run_id in deleted[(tenant, project)]:
+            continue  # deleted on request: the immutable deletion record says so
         for digest in sorted({r.code_digest for r in run.results if r.code_digest}):
             try:
                 found_blob = objects.get(tenant, project, digest)

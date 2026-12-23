@@ -51,3 +51,18 @@ def purgeable_digests(setting: RetentionSetting | None, runs: Iterable[RunRecord
         target = drop if expired(setting, run.started_at, now) else keep
         target.update(r.code_digest for r in run.results if r.code_digest)
     return drop - keep
+
+
+class ContentDeletion(BaseModel):
+    """A run's stored code was deleted on request. Immutable proof it was deliberate, so a read or a restore check never mistakes
+    it for lost data. The run record, its scores and the audit log stay."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    run_id: str = Field(min_length=1)
+    requested_by: str = Field(min_length=1)
+    requested_at: datetime
+    reason: str = Field(
+        min_length=1, max_length=2_000, description="Why: the request, ticket or case it answers."
+    )
+    objects: int = Field(ge=0, description="How many stored code objects this deletion removed.")

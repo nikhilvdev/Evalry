@@ -57,10 +57,13 @@ class RunsMixin(ScopedBase):
                 results.append(r)
                 continue
             blob = objects.get(t, project_id, r.code_digest)
-            if blob is None and expired(
-                current(self._b.list_retention(t, project_id)), record.started_at, datetime.now(UTC)
+            if blob is None and (
+                expired(current(self._b.list_retention(t, project_id)), record.started_at, datetime.now(UTC))
+                or record.run_id in {d.run_id for d in self._b.list_deletions(t, project_id)}
             ):
-                results.append(r)  # purged by retention: the score stays, the code is gone
+                results.append(
+                    r
+                )  # purged by retention or deleted on request: the score stays, the code is gone
                 continue
             if blob is None:
                 raise ObjectError(

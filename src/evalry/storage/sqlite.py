@@ -28,7 +28,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import RetentionSetting
+from evalry.retention import ContentDeletion, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, awaits_reference_validation, suite_hash
 
@@ -286,6 +286,20 @@ class SQLiteBackend:
         )
 
     # Worker keys belong to the tenant, not a project, so they are stored with an empty project id.
+
+    def list_tenants(self) -> list[str]:
+        return sorted(r[0] for r in self._rows("SELECT tenant_id FROM tenants"))
+
+    def list_projects(self, tenant_id: str) -> list[str]:
+        return sorted(
+            r[0] for r in self._rows("SELECT project_id FROM projects WHERE tenant_id=?", tenant_id)
+        )
+
+    def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
+        return self._put(tenant_id, project_id, "deletion", deletion.run_id, deletion)
+
+    def list_deletions(self, tenant_id: str, project_id: str) -> list[ContentDeletion]:
+        return sorted(self._list(ContentDeletion, tenant_id, project_id, "deletion"), key=lambda d: d.run_id)
 
     def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
         return self._put(tenant_id, "", "quota", str(quota.version), quota)

@@ -18,7 +18,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import RetentionSetting
+from evalry.retention import ContentDeletion, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 
 
@@ -113,6 +113,16 @@ class Backend(Protocol):
         ...
 
     def list_worker_key_revocations(self, tenant_id: str) -> list[WorkerKeyRevocation]: ...
+    def list_tenants(self) -> list[str]:
+        """Every tenant id (operator action: scheduled jobs that visit each tenant)."""
+        ...
+
+    def list_projects(self, tenant_id: str) -> list[str]: ...
+    def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
+        """False if this run's content was already deleted (the first record stands)."""
+        ...
+
+    def list_deletions(self, tenant_id: str, project_id: str) -> list[ContentDeletion]: ...
     def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
         """False if this version already exists (a concurrent change won; the caller re-reads and retries)."""
         ...
@@ -243,6 +253,7 @@ class MemoryBackend:
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
         self._retirements: dict[tuple[str, str], dict[str, Retirement]] = {}
+        self._deletions: dict[tuple[str, str], dict[str, ContentDeletion]] = {}
         self._quotas: dict[str, dict[int, TenantQuota]] = {}
         self._retention: dict[tuple[str, str], dict[int, RetentionSetting]] = {}
         self._worker_keys: dict[str, dict[str, WorkerKey]] = {}
@@ -390,6 +401,26 @@ class MemoryBackend:
             return sorted(
                 self._retirements.get((tenant_id, project_id), {}).values(), key=lambda r: r.baseline_id
             )
+
+    def list_tenants(self) -> list[str]:
+        with self._lock:
+            return sorted(self._tenants)
+
+    def list_projects(self, tenant_id: str) -> list[str]:
+        with self._lock:
+            return sorted(p for t, p in self._projects if t == tenant_id)
+
+    def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
+        with self._lock:
+            found = self._deletions.setdefault((tenant_id, project_id), {})
+            if deletion.run_id in found:
+                return False
+            found[deletion.run_id] = deletion
+            return True
+
+    def list_deletions(self, tenant_id: str, project_id: str) -> list[ContentDeletion]:
+        with self._lock:
+            return sorted(self._deletions.get((tenant_id, project_id), {}).values(), key=lambda d: d.run_id)
 
     def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
         with self._lock:

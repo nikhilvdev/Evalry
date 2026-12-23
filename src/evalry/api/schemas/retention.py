@@ -30,3 +30,18 @@ class PurgeView(Body):
     removed: int = Field(
         description="How many stored code objects were deleted. Run records and scores are never deleted."
     )
+
+
+class DeletionRequest(Body):
+    reason: str = Field(
+        min_length=1,
+        max_length=2_000,
+        description="The request, ticket or case this answers; recorded in the audit log.",
+    )
+
+
+class ProjectDeletionView(Body):
+    runs: int = Field(
+        description="Runs whose stored code was deleted by this request (runs already deleted are not counted)."
+    )
+    objects: int = Field(description="Stored code objects removed. Run records and scores are never deleted.")
