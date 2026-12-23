@@ -423,8 +423,30 @@ The operator can do the same for a whole tenant: `uv run evalry delete-content a
 `--project` or `--run` to narrow it). Deletion is refused with 409 while a project is under a legal hold, is audited
 (`run.content_deleted`), and cannot be undone. Run records, scores, gate decisions and the audit log stay. Each deleted run gets an
 immutable record, so reading it returns empty `code` and `evalry restore-verify` does not report the code as lost. Repeating a
-request is safe; the first record stands. Dataset content is not covered: dataset versions are immutable and gates pin their
-hashes, so deleting one needs its own decision.
+request is safe; the first record stands.
+
+### Erasing a dataset version
+
+A tenant admin can erase a dataset version's content on request:
+
+```
+PUT /v1/projects/{project_id}/datasets/{dataset_id}/versions/{version}/erasure   {"reason": "ticket 77"}
+GET /v1/projects/{project_id}/datasets/{dataset_id}/versions/{version}/erasure
+```
+
+The operator can do the same: `uv run evalry dataset-erase acme app ds v1 --reason "ticket 77" --yes`.
+
+What goes: the version's items, its held-out items, and the task content (prompts and hidden tests) of **every suite built from it**,
+because a suite keeps its own copy. What stays: the version's id and content hash, the suites' ids and hashes, run records, scores,
+baselines, gate decisions and the audit log, so past results still say exactly what they measured. The version is deprecated first,
+so it can never gate again, and a suite built from it can no longer run (`409` says why). Refused with `409` under a legal hold.
+It cannot be undone, is audited (`dataset.erased`, counts only), and asking again returns the first record. In PostgreSQL the
+change happens inside one function (migration 0027) that can only act on the tenant the API bound from the token; the application
+role still has no UPDATE or DELETE on the tables, and the immutability triggers still refuse every change made any other way.
+
+Not covered: the dataset's quality-check reports (they can quote findings), copies you exported or uploaded elsewhere, backups
+(they age out under your backup retention), and code a model generated from the content (that is run code: delete it with the
+run deletion above). Erasing a dataset does not erase runs made on it.
 
 
 ## Tenant quotas

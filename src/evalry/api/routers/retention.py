@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Response
 
 from evalry.api.core.deps import Scope
-from evalry.api.core.params import ProjectId, SubjectId
+from evalry.api.core.params import DatasetName, ProjectId, SubjectId
 from evalry.api.core.responses import IDEMPOTENT, created
 from evalry.api.schemas.retention import (
     DeletionRequest,
@@ -12,7 +12,7 @@ from evalry.api.schemas.retention import (
     RetentionRequest,
     RetentionView,
 )
-from evalry.retention import ContentDeletion, RetentionSetting
+from evalry.retention import ContentDeletion, DatasetErasure, RetentionSetting
 
 router = APIRouter(prefix="/v1/projects/{project_id}")
 
@@ -62,3 +62,29 @@ def delete_project_content(project_id: ProjectId, body: DeletionRequest, scope: 
     Safe to repeat: runs already deleted are skipped, so a half-finished request is finished by asking again."""
     runs, objects = scope.delete_project_content(project_id, body.reason)
     return ProjectDeletionView(runs=runs, objects=objects)
+
+
+@router.put("/datasets/{dataset_id}/versions/{version}/erasure", status_code=201, responses=IDEMPOTENT)
+def erase_dataset(
+    project_id: ProjectId,
+    dataset_id: DatasetName,
+    version: DatasetName,
+    body: DeletionRequest,
+    scope: Scope,
+    response: Response,
+) -> DatasetErasure:
+    """Erase a dataset version's content on request (tenant admin): its items, its held-out items and the task content of every
+    suite built from it. The version is deprecated, and its id and content hash stay, so past runs and gate decisions still say what
+    they measured. Run records, scores and the audit log are kept. Refused with 409 under a legal hold. It cannot be undone; the
+    same request again returns the first record."""
+    erasure, is_new = scope.erase_dataset(project_id, dataset_id, version, body.reason)
+    created(response, is_new, f"/v1/projects/{project_id}/datasets/{dataset_id}/versions/{version}/erasure")
+    return erasure
+
+
+@router.get("/datasets/{dataset_id}/versions/{version}/erasure")
+def get_dataset_erasure(
+    project_id: ProjectId, dataset_id: DatasetName, version: DatasetName, scope: Scope
+) -> DatasetErasure:
+    """The record that a version's content was erased on request (viewer or higher); 404 if it was not."""
+    return scope.dataset_erasure(project_id, dataset_id, version)

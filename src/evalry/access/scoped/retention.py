@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from evalry.access.errors import AccessError, Conflict, NotFound
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
-from evalry.retention import ContentDeletion, RetentionSetting, current
+from evalry.retention import ContentDeletion, DatasetErasure, RetentionSetting, current
 
 
 class RetentionMixin(ScopedBase):
@@ -124,6 +124,28 @@ class RetentionMixin(ScopedBase):
         )
         if found is None:
             raise NotFound(f"The content of run {run_id!r} has not been deleted.")
+        return found
+
+    def erase_dataset(
+        self, project_id: str, dataset_id: str, version: str, reason: str, *, now: datetime | None = None
+    ) -> tuple[DatasetErasure, bool]:
+        """Erase a dataset version's content and the task content of suites built from it (tenant admin). Returns the record and
+        whether it is new. Refused under a legal hold; cannot be undone."""
+        from evalry.retention.purge import erase_dataset  # lazy: see purge_expired_code
+
+        self._require_retention_admin("erase dataset content", project_id)
+        self._resolve(project_id, Action.READ)
+        return erase_dataset(
+            self._b, self._s._audit, self._p.tenant_id, project_id, dataset_id, version,
+            actor=self._p.subject, source="access", reason=_reason(reason), now=now or datetime.now(UTC),
+        )  # fmt: skip
+
+    def dataset_erasure(self, project_id: str, dataset_id: str, version: str) -> DatasetErasure:
+        """The record that a version's content was erased on request (viewer or higher)."""
+        self._resolve(project_id, Action.READ)
+        found = self._b.get_dataset_erasure(self._p.tenant_id, project_id, dataset_id, version)
+        if found is None:
+            raise NotFound(f"The content of dataset {dataset_id!r} version {version!r} has not been erased.")
         return found
 
 

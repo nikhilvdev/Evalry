@@ -515,3 +515,38 @@ def test_worker_bind_commands_on_postgres_refuse_bad_input_and_audit_each_change
             r[0] for r in c.execute("SELECT event->>'action' FROM audit_events WHERE chain_id = 'acme'")
         ]
     assert actions.count("worker.bound") == 2 and actions.count("worker.unbound") == 1
+
+
+def test_dataset_erase_command_needs_confirmation_and_erases_on_request(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from datetime import date
+
+    from evalry import datasets as ds
+    from evalry.datasets.checks import run_checks
+
+    store, admin = seeded(tmp_path, key_file, monkeypatch)
+    item = ds.DatasetItem.model_validate({
+        "id": "a", "content": {"kind": "code_task", "prompt": "p"}, "split": "dev",
+        "provenance": {"source": "synthetic", "author": "t", "licence": "MIT", "created": date(2026, 12, 1), "synthetic": True},
+    })  # fmt: skip
+    version = ds.DatasetVersion(
+        dataset_id="ds", version="v1", items=[item], created_by="author", created_at=datetime.now(UTC)
+    )
+    record, held = ds.split_version(version)
+    first = ds.DatasetEvent(
+        dataset_id="ds", version="v1", state="draft", actor="author", at=version.created_at
+    )
+    assert store._b.put_dataset_version("acme", "app", record, held, first, run_checks(version))
+
+    args = ["dataset-erase", "acme", "app", "ds", "v1", "--reason", "ticket 3", "--operator", "ops"]
+    assert cli_main(args) == 2 and "--yes" in capsys.readouterr().err  # no confirmation
+    admin.set_retention("app", code_days=None, hold=True, reason="case 42")
+    assert cli_main([*args, "--yes"]) == 2 and "legal hold" in capsys.readouterr().err
+    admin.set_retention("app", code_days=None)
+    assert cli_main([*args, "--yes"]) == 0
+    assert "erased: 1 items of ds@v1" in capsys.readouterr().out
+    assert cli_main([*args, "--yes"]) == 0 and "already erased" in capsys.readouterr().out
+    assert admin.get_dataset("app", "ds", "v1").items == []
+    assert cli_main(["dataset-erase", "acme", "app", "ds", "nope", "--reason", "x", "--yes"]) == 2
+    assert cli_main(["dataset-erase", "nobody", "app", "ds", "v1", "--reason", "x", "--yes"]) == 2

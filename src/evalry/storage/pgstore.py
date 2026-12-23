@@ -24,7 +24,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import ContentDeletion, RetentionSetting
+from evalry.retention import ContentDeletion, DatasetErasure, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, suite_hash
 
@@ -304,6 +304,30 @@ class PostgresBackend:
                 "SELECT project_id FROM projects WHERE tenant_id = %s ORDER BY project_id", (tenant_id,)
             ).fetchall()
         return [r[0] for r in rows]
+
+    def erase_dataset(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str, *, requested_by: str, requested_at: datetime,
+        reason: str,
+    ) -> tuple[DatasetErasure, bool] | None:  # fmt: skip
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT evalry_erase_dataset(%s, %s, %s, %s, %s, %s)",
+                (project_id, dataset_id, version, requested_by, requested_at, reason),
+            ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return DatasetErasure.model_validate(row[0]["erasure"]), bool(row[0]["new"])
+
+    def get_dataset_erasure(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetErasure | None:
+        with self._tx(tenant_id) as c:
+            row = c.execute(
+                "SELECT erasure FROM dataset_erasures "
+                "WHERE tenant_id = %s AND project_id = %s AND dataset_id = %s AND version = %s",
+                (tenant_id, project_id, dataset_id, version),
+            ).fetchone()
+        return DatasetErasure.model_validate(row[0]) if row else None
 
     def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
         with self._tx(tenant_id) as c:

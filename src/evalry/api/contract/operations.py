@@ -108,6 +108,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_run_content": ("retention", "Delete a run's stored code on request"),
     "get_content_deletion": ("retention", "Get a run's content deletion record"),
     "delete_project_content": ("retention", "Delete a project's stored run code on request"),
+    "erase_dataset": ("retention", "Erase a dataset version's content on request"),
+    "get_dataset_erasure": ("retention", "Get a dataset version's erasure record"),
     "export_audit": ("audit", "Export the audit chain"),
     "record_gate_decision": ("gates", "Record a gate decision"),
     "record_regression_decision": ("gates", "Record a regression gate decision"),

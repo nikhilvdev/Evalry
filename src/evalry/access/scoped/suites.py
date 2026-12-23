@@ -55,6 +55,16 @@ class SuitesMixin(ScopedBase):
         found = self._b.get_suite(self._p.tenant_id, project_id, version)
         if found is None:
             raise NotFound(f"Suite {version!r} was not found in project {project_id!r}.")
+        source = self._b.get_suite_source(self._p.tenant_id, project_id, version)
+        if (
+            not found
+            and source
+            and self._b.get_dataset_erasure(self._p.tenant_id, project_id, source.dataset_id, source.version)
+        ):
+            raise Conflict(
+                f"Suite {version!r} was built from dataset {source.dataset_id!r} version {source.version!r}, whose content was "
+                "erased on request, so its tasks are gone. Build a new suite from another dataset version."
+            )
         return found
 
     def get_suite_source(self, project_id: str, version: str) -> SuiteSource | None:

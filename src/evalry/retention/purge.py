@@ -13,7 +13,8 @@ from datetime import datetime
 
 from evalry.access.errors import AccessError, Conflict, NotFound
 from evalry.audit.chain import AuditLog
-from evalry.retention import ContentDeletion, current, purgeable_digests
+from evalry.datasets import DatasetEvent, current_state
+from evalry.retention import ContentDeletion, DatasetErasure, current, purgeable_digests
 from evalry.schemas import RunRecord
 from evalry.storage.backend import Backend
 from evalry.storage.objects import ObjectStore
@@ -66,17 +67,53 @@ def purge_expired(
     return removed
 
 
+def _refuse_under_hold(b: Backend, tenant: str, project: str) -> None:
+    if (setting := current(b.list_retention(tenant, project))) and setting.hold:
+        raise Conflict(
+            f"Project {project!r} is under a legal hold ({setting.reason[:100]}), so its content cannot be deleted. "
+            "Ask a tenant admin to release the hold first."
+        )
+
+
+def erase_dataset(
+    b: Backend, audit: AuditLog, tenant: str, project: str, dataset_id: str, version: str, *, actor: str, source: str,
+    reason: str, now: datetime,
+) -> tuple[DatasetErasure, bool]:  # fmt: skip
+    """Erase a dataset version's content on request, with the task content of every suite built from it. Run records, scores,
+    baselines, gate decisions and the audit log stay, and so do the version's id and content hash. The version is deprecated
+    first, so even a half-finished erasure cannot gate; asking again finishes it. Refused under a legal hold."""
+    _refuse_under_hold(b, tenant, project)
+    if b.get_dataset_record(tenant, project, dataset_id, version) is None:
+        raise NotFound(f"Dataset {dataset_id!r} version {version!r} was not found in project {project!r}.")
+    if current_state(b.list_dataset_events(tenant, project, dataset_id, version)) != "deprecated":
+        b.put_dataset_event(
+            tenant, project,
+            DatasetEvent(
+                dataset_id=dataset_id, version=version, state="deprecated", actor=actor, at=now,
+                note="content erased on request",
+            ),
+        )  # fmt: skip
+    found = b.erase_dataset(
+        tenant, project, dataset_id, version, requested_by=actor, requested_at=now, reason=reason
+    )
+    if found is None:  # deleted between the check and now: nothing left to erase
+        raise NotFound(f"Dataset {dataset_id!r} version {version!r} was not found in project {project!r}.")
+    erasure, is_new = found
+    if is_new:
+        audit.append(
+            actor, "dataset.erased", f"{dataset_id}@{version}", source=source, tenant_id=tenant, project_id=project,
+            details={"items": str(erasure.items), "suites": str(len(erasure.suites)), "reason": reason[:200]},
+        )  # fmt: skip
+    return found
+
+
 def delete_run_content(
     b: Backend, objects: ObjectStore | None, audit: AuditLog, tenant: str, project: str, run_id: str, *,
     actor: str, source: str, reason: str, now: datetime,
 ) -> tuple[ContentDeletion, bool]:  # fmt: skip
     """Delete one run's stored code on request. Returns the deletion record and whether it is new; asking again returns the
     first record. Refused while a legal hold is on."""
-    if (setting := current(b.list_retention(tenant, project))) and setting.hold:
-        raise Conflict(
-            f"Project {project!r} is under a legal hold ({setting.reason[:100]}), so its content cannot be deleted. "
-            "Ask a tenant admin to release the hold first."
-        )
+    _refuse_under_hold(b, tenant, project)
     run = b.get_run(tenant, project, run_id)
     if run is None:
         raise NotFound(f"Run {run_id!r} was not found in project {project!r}.")

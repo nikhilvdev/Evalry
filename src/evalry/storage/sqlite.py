@@ -28,7 +28,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import ContentDeletion, RetentionSetting
+from evalry.retention import ContentDeletion, DatasetErasure, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, awaits_reference_validation, suite_hash
 
@@ -44,7 +44,13 @@ CREATE TABLE IF NOT EXISTS records (
     tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL, ident TEXT NOT NULL,
     body TEXT NOT NULL,
     UNIQUE (tenant_id, project_id, kind, scope, ident));
-CREATE TRIGGER IF NOT EXISTS records_no_update BEFORE UPDATE ON records
+DROP TRIGGER IF EXISTS records_no_update;
+-- shortcut: dev only. Dataset, held-out and suite rows may change once the project holds an erasure record (erase_dataset writes
+-- it first, in the same transaction); PostgreSQL scopes this to the one version and its suites.
+CREATE TRIGGER records_no_update BEFORE UPDATE ON records
+    WHEN NOT (OLD.kind IN ('dataset', 'held_out', 'suite') AND EXISTS (
+        SELECT 1 FROM records e
+        WHERE e.kind = 'dataset_erasure' AND e.tenant_id = OLD.tenant_id AND e.project_id = OLD.project_id))
     BEGIN SELECT RAISE(ABORT, 'records are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
     BEGIN SELECT RAISE(ABORT, 'records are immutable'); END;
@@ -294,6 +300,56 @@ class SQLiteBackend:
         return sorted(
             r[0] for r in self._rows("SELECT project_id FROM projects WHERE tenant_id=?", tenant_id)
         )
+
+    def erase_dataset(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str, *, requested_by: str, requested_at: datetime,
+        reason: str,
+    ) -> tuple[DatasetErasure, bool] | None:  # fmt: skip
+        t, p = tenant_id, project_id
+        with self._tx() as c:  # the record and every erasure or none
+            row = c.execute(
+                "SELECT body FROM records WHERE tenant_id=? AND project_id=? AND kind='dataset' AND scope=? AND ident=?",
+                (t, p, dataset_id, version),
+            ).fetchone()
+            if row is None:
+                return None
+            record = _load(DatasetRecord, row[0])
+            done = c.execute(
+                "SELECT body FROM records WHERE tenant_id=? AND project_id=? AND kind='dataset_erasure' AND scope=? AND ident=?",
+                (t, p, dataset_id, version),
+            ).fetchone()
+            if done:
+                return _load(DatasetErasure, done[0]), False
+            held = c.execute(
+                "SELECT body FROM records WHERE tenant_id=? AND project_id=? AND kind='held_out' AND scope=? AND ident=?",
+                (t, p, dataset_id, version),
+            ).fetchone()
+            suites = sorted(
+                r[0] for r in c.execute(
+                    "SELECT ident, body FROM records WHERE tenant_id=? AND project_id=? AND kind='suite_source'", (t, p)
+                ).fetchall()
+                if (src := _load(SuiteSource, r[1])).dataset_id == dataset_id and src.version == version
+            )  # fmt: skip
+            erasure = DatasetErasure(
+                dataset_id=dataset_id, version=version, content_hash=record.content_hash, requested_by=requested_by,
+                requested_at=requested_at, reason=reason, suites=suites,
+                items=len(record.items) + (len(json.loads(held[0])) if held else 0),
+            )  # fmt: skip
+            self._add(c, t, p, "dataset_erasure", dataset_id, version, _dump(erasure))
+            blank = _dump(
+                record.model_copy(update={"items": [], "held_out_gradable": [], "held_out_tags": {}})
+            )
+            sql = "UPDATE records SET body=? WHERE tenant_id=? AND project_id=? AND kind=? AND scope=? AND ident=?"
+            c.execute(sql, (blank, t, p, "dataset", dataset_id, version))
+            c.execute(sql, ("[]", t, p, "held_out", dataset_id, version))
+            for v in suites:
+                c.execute(sql, ("[]", t, p, "suite", "", v))
+            return erasure, True
+
+    def get_dataset_erasure(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetErasure | None:
+        return self._get(DatasetErasure, tenant_id, project_id, "dataset_erasure", version, scope=dataset_id)
 
     def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
         return self._put(tenant_id, project_id, "deletion", deletion.run_id, deletion)
