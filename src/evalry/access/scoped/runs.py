@@ -2,9 +2,10 @@
 
 from datetime import UTC, datetime
 
-from evalry.access.errors import Conflict, NotFound
+from evalry.access.errors import Conflict, NotFound, QuotaExceeded
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
+from evalry.billing.quota import current_quota
 from evalry.gates.hard import GateDecision
 from evalry.retention import current, expired
 from evalry.schemas import RunRecord
@@ -33,6 +34,16 @@ class RunsMixin(ScopedBase):
         if self._s._objects is None:
             return record
         t, objects = self._p.tenant_id, self._s._objects
+        limit = (quota := current_quota(self._b.list_quotas(t))) and quota.max_storage_bytes
+        if limit:
+            wanted = sum(
+                len(c.encode()) for c in {r.code for r in record.results}
+            )  # counts code another run already stores too
+            if (used := objects.usage(t)) + wanted > limit:
+                raise QuotaExceeded(
+                    f"Storing this run's code ({wanted:,} bytes) would take your tenant to {used + wanted:,} of its "
+                    f"{limit:,}-byte storage limit. Delete content you no longer need, or ask your platform operator to raise the limit."
+                )
         return record.model_copy(
             update={
                 "results": [

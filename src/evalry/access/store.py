@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from evalry.access.errors import AccessError, Conflict, NotFound
 from evalry.access.model import Principal
@@ -48,21 +49,19 @@ class Store:
         )  # fmt: skip
 
     def set_tenant_quota(
-        self,
-        tenant_id: str,
-        *,
-        max_concurrent: int | None,
-        max_queued: int | None,
-        operator: str,
-        now: datetime | None = None,
-    ) -> TenantQuota:
+        self, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str,
+        max_monthly_spend_usd: float | None = None, max_storage_bytes: int | None = None, now: datetime | None = None,
+    ) -> TenantQuota:  # fmt: skip
         """Operator action (not reachable from a request): set a tenant's limits as a new version. The same limits again is a no-op."""
+        limits: dict[str, Any] = {
+            "max_concurrent": max_concurrent, "max_queued": max_queued,
+            "max_monthly_spend_usd": max_monthly_spend_usd, "max_storage_bytes": max_storage_bytes,
+        }  # fmt: skip
         previous = current_quota(self._b.list_quotas(tenant_id))
-        if previous and (previous.max_concurrent, previous.max_queued) == (max_concurrent, max_queued):
+        if previous and all(getattr(previous, k) == v for k, v in limits.items()):
             return previous
         quota = TenantQuota(
-            version=(previous.version if previous else 0) + 1, max_concurrent=max_concurrent, max_queued=max_queued,
-            set_by=operator, set_at=now or datetime.now(UTC),
+            version=(previous.version if previous else 0) + 1, set_by=operator, set_at=now or datetime.now(UTC), **limits
         )  # fmt: skip
         if not self._b.put_quota(tenant_id, quota):
             raise Conflict(
@@ -70,7 +69,7 @@ class Store:
             )
         self._audit.append(
             operator, "tenant.quota_set", tenant_id, source="operator", tenant_id=tenant_id,
-            details={"max_concurrent": str(max_concurrent), "max_queued": str(max_queued), "version": str(quota.version)},
+            details={**{k: str(v) for k, v in limits.items()}, "version": str(quota.version)},
         )  # fmt: skip
         return quota
 

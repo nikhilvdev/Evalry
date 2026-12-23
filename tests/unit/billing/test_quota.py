@@ -64,3 +64,12 @@ def test_operator_sets_quota_versions_it_audits_it_and_a_repeat_is_a_noop(tmp_pa
     )  # another tenant's limits are not visible
     with pytest.raises(ValueError):
         store.set_tenant_quota("acme", max_concurrent=0, max_queued=None, operator="ops")
+
+
+def test_the_month_counter_restarts_at_midnight_utc_on_the_first() -> None:
+    from datetime import UTC, datetime
+
+    from evalry.billing.quota import month_start
+
+    assert month_start(datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)) == datetime(2026, 12, 1, tzinfo=UTC)
+    assert month_start(datetime(2027, 1, 1, tzinfo=UTC)) == datetime(2027, 1, 1, tzinfo=UTC)

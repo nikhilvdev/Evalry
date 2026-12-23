@@ -20,7 +20,7 @@ from evalry.access.errors import Conflict
 from evalry.access.store import PurgeResult
 from evalry.api.app import create_app
 from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier, Verifier, VerifierChain
-from evalry.api.core.saml import SamlConfig, SamlService, load_certs
+from evalry.api.core.saml import ReplayCache, SamlConfig, SamlService, load_certs
 from evalry.audit.chain import AuditLog
 from evalry.billing.quota import TenantQuota
 from evalry.gates.hard import Environment
@@ -29,7 +29,7 @@ from evalry.scheduler.jobs import JobQueue, JobStore
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.objects import FileObjectStore, ObjectStore, S3ObjectStore
 from evalry.storage.pgjobs import PostgresJobQueue
-from evalry.storage.pgstore import PostgresAuditSink, PostgresBackend
+from evalry.storage.pgstore import PostgresAuditSink, PostgresBackend, PostgresReplayCache
 from evalry.storage.sqlite import SQLiteBackend
 
 log = get_logger("api-server")
@@ -256,7 +256,9 @@ def build_app(settings: Settings) -> FastAPI:
         keys=_keys(settings),
         tenant_claim=settings.tenant_claim,
     )
-    saml = _saml_service(settings, audit)
+    saml = _saml_service(
+        settings, audit, PostgresReplayCache(backend) if isinstance(backend, PostgresBackend) else None
+    )
     chain: Verifier = verifier
     if saml is not None:  # tokens minted after a SAML sign-in are checked against Evalry's own key and issuer
         chain = VerifierChain(
@@ -286,7 +288,9 @@ def build_app(settings: Settings) -> FastAPI:
     )
 
 
-def _saml_service(settings: Settings, audit: AuditLog) -> SamlService | None:
+def _saml_service(
+    settings: Settings, audit: AuditLog, replay: ReplayCache | None = None
+) -> SamlService | None:
     if settings.saml is None:
         return None
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -300,7 +304,7 @@ def _saml_service(settings: Settings, audit: AuditLog) -> SamlService | None:
             token_ttl_s=cfg.token_ttl_s,
         )  # fmt: skip
         key = load_pem_private_key(cfg.token_key_file.read_bytes(), password=None)
-        return SamlService(service_config, key, audit=audit)
+        return SamlService(service_config, key, audit=audit, replay=replay)
     except (ValueError, TypeError, OSError) as e:
         raise ConfigError(f"SAML sign-in is configured but cannot start: {e}") from e
 
@@ -322,17 +326,65 @@ def bootstrap_tenant(settings: Settings, tenant_id: str, admin_subject: str, ope
 
 
 def set_tenant_quota(
-    settings: Settings, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str
-) -> TenantQuota:
+    settings: Settings, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str,
+    max_monthly_spend_usd: float | None = None, max_storage_bytes: int | None = None,
+) -> TenantQuota:  # fmt: skip
     """Operator action: set a tenant's limits. Never reachable over HTTP, so a tenant cannot raise its own."""
     backend, audit = build_stores(settings)
     try:
         return Store(audit, backend).set_tenant_quota(
-            tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator
-        )
+            tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator,
+            max_monthly_spend_usd=max_monthly_spend_usd, max_storage_bytes=max_storage_bytes,
+        )  # fmt: skip
     finally:
         if isinstance(backend, PostgresBackend):
             backend.close()
+
+
+def _pg_operator(settings: Settings) -> tuple[PostgresBackend, AuditLog]:
+    if not settings.db_app_dsn or not settings.db_admin_dsn:
+        raise ConfigError(
+            "Binding a worker needs EVALRY_DB_APP_DSN and EVALRY_DB_ADMIN_DSN (a PostgreSQL database, not the dev SQLite file)."
+        )
+    backend, audit = build_stores(settings)
+    assert isinstance(backend, PostgresBackend)
+    return backend, audit
+
+
+def bind_worker(settings: Settings, tenant_id: str, worker_id: str, login: str, operator: str) -> str | None:
+    """Operator action: only database login ``login`` may complete jobs signed by ``worker_id``. Returns the login replaced."""
+    backend, audit = _pg_operator(settings)
+    try:
+        try:
+            previous = backend.bind_worker_login(tenant_id, worker_id, login)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+        audit.append(
+            operator, "worker.bound", worker_id, source="operator", tenant_id=tenant_id,
+            details={"login": login, "replaced": previous or ""},
+        )  # fmt: skip
+        return previous
+    finally:
+        backend.close()
+
+
+def unbind_worker(settings: Settings, tenant_id: str, worker_id: str, operator: str) -> int | None:
+    """Operator action: remove a binding. Returns the bindings the tenant has left, or None if there was none."""
+    backend, audit = _pg_operator(settings)
+    try:
+        left = backend.unbind_worker_login(tenant_id, worker_id)
+        if left is not None:
+            audit.append(
+                operator,
+                "worker.unbound",
+                worker_id,
+                source="operator",
+                tenant_id=tenant_id,
+                details={"left": str(left)},
+            )
+        return left
+    finally:
+        backend.close()
 
 
 def _operator_store(settings: Settings) -> tuple[Store, Backend]:

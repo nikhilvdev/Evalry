@@ -7,7 +7,7 @@ role; creating tenants uses a separate admin connection because it is an operato
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -239,6 +239,56 @@ class PostgresBackend:
                 (tenant_id, project_id),
             ).fetchall()
         return [Retirement.model_validate(r[0]) for r in rows]
+
+    def bind_worker_login(self, tenant_id: str, worker_id: str, role_name: str) -> str | None:
+        """Operator action: only the database login ``role_name`` may complete jobs signed by ``worker_id`` (migration 0026).
+        Returns the login it replaces, if any. Needs the admin connection."""
+        if self._admin_dsn is None:
+            raise RuntimeError(
+                "Binding a worker needs an admin connection. Pass admin_dsn to PostgresBackend."
+            )
+        with psycopg.connect(self._admin_dsn) as conn, conn.transaction():
+            conn.execute("SELECT set_config('evalry.tenant_id', %s, true)", (tenant_id,))
+            if not conn.execute(
+                "SELECT 1 FROM worker_keys WHERE tenant_id = %s AND worker_id = %s", (tenant_id, worker_id)
+            ).fetchone():
+                raise ValueError(
+                    f"Worker {worker_id!r} has no registered key in tenant {tenant_id!r}. Register it first (evalry worker-key-add)."
+                )
+            if not conn.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname = %s AND rolcanlogin", (role_name,)
+            ).fetchone():
+                raise ValueError(
+                    f"Database role {role_name!r} does not exist or cannot log in. Create the login first."
+                )
+            previous = conn.execute(
+                "SELECT role_name FROM worker_logins WHERE tenant_id = %s AND worker_id = %s",
+                (tenant_id, worker_id),
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO worker_logins VALUES (%s, %s, %s) "
+                "ON CONFLICT (tenant_id, worker_id) DO UPDATE SET role_name = EXCLUDED.role_name",
+                (tenant_id, worker_id, role_name),
+            )
+        return previous[0] if previous else None
+
+    def unbind_worker_login(self, tenant_id: str, worker_id: str) -> int | None:
+        """Operator action: remove a binding. Returns how many bindings the tenant has left (0 turns the check off for it),
+        or None if the worker was not bound."""
+        if self._admin_dsn is None:
+            raise RuntimeError(
+                "Unbinding a worker needs an admin connection. Pass admin_dsn to PostgresBackend."
+            )
+        with psycopg.connect(self._admin_dsn) as conn, conn.transaction():
+            deleted = conn.execute(
+                "DELETE FROM worker_logins WHERE tenant_id = %s AND worker_id = %s", (tenant_id, worker_id)
+            ).rowcount
+            if not deleted:
+                return None
+            row = conn.execute(
+                "SELECT count(*) FROM worker_logins WHERE tenant_id = %s", (tenant_id,)
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def list_tenants(self) -> list[str]:
         if self._admin_dsn is None:
@@ -775,3 +825,26 @@ class PostgresAuditSink:
                 "SELECT event FROM audit_events WHERE chain_id = %s ORDER BY seq", (tenant_id,)
             ).fetchall()
         return [AuditEvent.model_validate(r[0]) for r in rows]
+
+
+class PostgresReplayCache:
+    """One-time ids shared by every API instance, so a SAML response cannot be replayed once against each of them."""
+
+    def __init__(self, backend: PostgresBackend) -> None:
+        self._pool = backend._pool
+
+    def claim(self, keys: dict[str, float], now: float) -> bool:
+        """Claim every id, or none: False if any was already used (nothing is kept then, so a replay cannot burn a legitimate id).
+        ``keys`` maps an id to the time (epoch seconds) after which it no longer needs remembering."""
+        at, taken = datetime.fromtimestamp(now, UTC), True
+        with self._pool.connection() as conn, conn.transaction() as tx:
+            conn.execute("DELETE FROM saml_seen WHERE expires_at < %s", (at,))
+            for key, until in keys.items():
+                cur = conn.execute(
+                    "INSERT INTO saml_seen (id, expires_at) VALUES (%s, %s) ON CONFLICT (id) DO NOTHING",
+                    (key, datetime.fromtimestamp(until, UTC)),
+                )
+                if cur.rowcount == 0:
+                    taken = False
+                    raise psycopg.Rollback(tx)  # undoes the ids claimed so far in this attempt
+        return taken

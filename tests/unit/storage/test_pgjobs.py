@@ -13,14 +13,8 @@ from evalry.schemas import SampleResult, Task
 from evalry.storage.pgjobs import PostgresJobQueue
 from evalry.storage.pgstore import PostgresBackend, UnsafeConnection
 from tests.conftest import PgDb
+from tests.helpers.pgjobs import enqueue, job
 from tests.helpers.regression_runs import NOW
-
-
-def job(task: str = "t", sample: int = 0, tenant: str = "acme", project: str = "app", **kw: object) -> Job:
-    return Job(
-        key=job_key(project, "s1", task, sample, Stage.GRADE, "g", tenant),
-        tenant_id=tenant, project_id=project, task_id=task, sample=sample, **kw,  # type: ignore[arg-type]
-    )  # fmt: skip
 
 
 def result(task: str = "t", cost: float = 0.0) -> SampleResult:
@@ -46,18 +40,6 @@ def db(pg_db: PgDb) -> PgDb:
     finally:
         pg.close()
     return pg_db
-
-
-def enqueue(db: PgDb, *jobs: Job) -> None:
-    """Submit the way production does: through the tenant-bound API role. Workers cannot insert."""
-    for tenant in {j.tenant_id for j in jobs}:
-        api = PostgresJobQueue(db.app_dsn, tenant_id=tenant)
-        try:
-            for j in jobs:
-                if j.tenant_id == tenant:
-                    api.submit(j)
-        finally:
-            api.close()
 
 
 def worker(db: PgDb, **kw: object) -> PostgresJobQueue:

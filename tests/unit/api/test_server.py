@@ -455,3 +455,63 @@ def test_delete_content_needs_confirmation_a_reason_and_respects_a_hold(
     assert "run records and scores are kept" in capsys.readouterr().out
     assert admin.get_run("other", "other-run").results[0].code == ""
     assert cli_main(["delete-content", "nobody", "--reason", "x", "--yes"]) == 2
+
+
+def test_tenant_quota_set_takes_spend_and_storage_limits(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, _ = seeded(tmp_path, key_file, monkeypatch)
+    args = [
+        "tenant-quota-set",
+        "acme",
+        "--max-monthly-spend-usd",
+        "250.5",
+        "--max-storage-mb",
+        "2",
+        "--operator",
+        "ops",
+    ]
+    assert cli_main(args) == 0
+    assert "max_monthly_spend_usd=250.5 max_storage_bytes=2097152" in capsys.readouterr().out
+    quota = store._b.list_quotas("acme")[-1]
+    assert (quota.max_monthly_spend_usd, quota.max_storage_bytes) == (250.5, 2 * 1024 * 1024)
+    assert (
+        cli_main(["tenant-quota-set", "acme", "--max-monthly-spend-usd", "0", "--operator", "ops"]) == 2
+    )  # must be positive
+
+
+def test_worker_bind_commands_on_postgres_refuse_bad_input_and_audit_each_change(
+    pg_db: PgDb,
+    key_file: Path,
+    private_key: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from evalry.gates.attestation import new_keypair
+
+    for k, v in pg_env(pg_db, key_file).items():
+        monkeypatch.setenv(k, v)
+    assert cli_main(["bootstrap-tenant", "acme", "alice", "--operator", "ops"]) == 0
+    capsys.readouterr()
+    bind = ["worker-bind", "acme", "w1", "evalry_w_acme", "--operator", "ops"]
+    assert cli_main(bind) == 2 and "no registered key" in capsys.readouterr().err  # key first
+    client = TestClient(build_app(load_settings(pg_env(pg_db, key_file))))
+    put = client.put(
+        "/v1/worker-keys/w1",
+        json={"public_key": new_keypair()[1].decode()},
+        headers=token(private_key, "alice", "acme"),
+    )
+    assert put.status_code == 201
+    assert cli_main(["worker-bind", "acme", "w1", "no_such_role"]) == 2
+    assert "cannot log in" in capsys.readouterr().err
+    assert cli_main(bind) == 0 and "can now only be completed by the login bound" in capsys.readouterr().out
+    assert cli_main(["worker-bind", "acme", "w1", "evalry_worker", "--operator", "ops"]) == 0
+    assert "replacing 'evalry_w_acme'" in capsys.readouterr().out
+    assert cli_main(["worker-unbind", "acme", "w1", "--operator", "ops"]) == 0
+    assert "no longer checks logins" in capsys.readouterr().out
+    assert cli_main(["worker-unbind", "acme", "w1"]) == 2 and "no login binding" in capsys.readouterr().err
+    with psycopg.connect(pg_db.admin_dsn) as c:
+        actions = [
+            r[0] for r in c.execute("SELECT event->>'action' FROM audit_events WHERE chain_id = 'acme'")
+        ]
+    assert actions.count("worker.bound") == 2 and actions.count("worker.unbound") == 1

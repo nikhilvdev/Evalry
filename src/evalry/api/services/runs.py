@@ -80,6 +80,13 @@ def request_run(
                 f"This run adds {wanted} jobs to the {waiting} already waiting, over your tenant's limit of {quota.max_queued} "
                 "queued jobs. Wait for queued jobs to finish, run fewer samples, or ask your platform operator to raise the limit."
             )
+    if quota and quota.max_monthly_spend_usd is not None:
+        spent = scope.tenant_spend_this_month(datetime.now(UTC))
+        if spent >= quota.max_monthly_spend_usd:
+            raise QuotaExceeded(
+                f"Your tenant has spent ${spent:.2f} this month, at its limit of ${quota.max_monthly_spend_usd:.2f}. "
+                "Wait for the month to roll over (UTC) or ask your platform operator to raise the limit."
+            )
     jobs = submit_run(
         queue, tasks, project_id=project_id, suite_version=body.suite_version,
         generator_hash=generator_hash, samples=body.samples, priority=Priority[body.priority.upper()],

@@ -34,6 +34,21 @@ class FakeS3:
         data = self.objects[(Bucket, Key)]
         return {"Body": type("B", (), {"read": lambda self: data})()}
 
+    def get_paginator(self, name: str) -> Any:
+        assert name == "list_objects_v2"
+        outer = self
+
+        class Paginator:
+            def paginate(self, *, Bucket: str, Prefix: str) -> list[dict[str, Any]]:
+                found = [
+                    {"Size": len(v)}
+                    for (b, k), v in outer.objects.items()
+                    if b == Bucket and k.startswith(Prefix)
+                ]
+                return [{"Contents": found}] if found else [{}]  # S3 omits Contents when nothing matches
+
+        return Paginator()
+
 
 @pytest.fixture(params=["file", "s3"])
 def store(request: pytest.FixtureRequest, tmp_path: Path) -> ObjectStore:
@@ -129,3 +144,12 @@ def test_without_an_object_store_code_stays_inline(tmp_path: Path) -> None:
     assert (
         row is not None and row.results[0].code == "def f(): return 1" and row.results[0].code_digest is None
     )
+
+
+def test_usage_sums_one_tenants_bytes_across_its_projects(store: ObjectStore) -> None:
+    store.put("acme", "app", b"12345")
+    store.put("acme", "other", b"123")
+    store.put("globex", "app", b"x" * 100)
+    assert store.usage("acme") == 8 and store.usage("nobody") == 0
+    with pytest.raises(ObjectError):
+        store.usage("../etc")

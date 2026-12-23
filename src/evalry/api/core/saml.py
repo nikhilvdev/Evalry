@@ -13,8 +13,8 @@ API changes. Every rule below closes a known SAML attack:
 
 Failures give the client one generic message; the reason goes to the log, never the assertion's contents.
 
-shortcut: the replay cache lives in this process, so with several API instances a response could be replayed once against each
-of them within its short validity; move it to the database before running more than one instance. Encrypted assertions, signed
+shortcut: with a PostgreSQL database the one-time ids are shared by every API instance (``PostgresReplayCache``); in dev
+they live in this process. Encrypted assertions, signed
 AuthnRequests, single logout and IdP-initiated sign-in are not supported.
 """
 
@@ -29,7 +29,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlencode, urlsplit
 from xml.sax.saxutils import quoteattr
 
@@ -122,27 +122,33 @@ class IssuedToken:
     tenant_id: str
 
 
+class ReplayCache(Protocol):
+    def claim(self, keys: dict[str, float], now: float) -> bool:
+        """Remember every id until its time (epoch seconds), or none and False if any was already used."""
+        ...
+
+
 @dataclass
-class _Seen:
-    """One-time ids (requests and assertions) until they would expire anyway."""
+class MemoryReplayCache:
+    """One-time ids kept in this process: right for one instance and for tests; use ``PostgresReplayCache`` for several."""
 
     ids: dict[str, float] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def claim(self, key: str, until: float, now: float) -> bool:
+    def claim(self, keys: dict[str, float], now: float) -> bool:
         with self.lock:
             for k in [k for k, exp in self.ids.items() if exp < now]:
                 del self.ids[k]
-            if key in self.ids:
+            if any(k in self.ids for k in keys):
                 return False
-            self.ids[key] = until
+            self.ids.update(keys)
             return True
 
 
 class SamlService:
     def __init__(
         self, config: SamlConfig, signing_key: Any, *, audit: AuditLog | None = None,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC), replay: ReplayCache | None = None,
     ) -> None:  # fmt: skip
         if isinstance(signing_key, ec.EllipticCurvePrivateKey):
             self._alg = "ES256"
@@ -156,7 +162,7 @@ class SamlService:
                 serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
             )
         ).digest()  # fmt: skip
-        self._seen = _Seen()
+        self._seen = replay or MemoryReplayCache()
 
     @property
     def public_key(self) -> Any:
@@ -236,8 +242,9 @@ class SamlService:
         if not assertion_id:
             raise SamlError("the assertion has no ID")
         # claim only after everything else passed, so a bad response cannot burn a legitimate request
-        if not self._seen.claim("req:" + request_id, state_expires, ts) or not self._seen.claim(
-            "asr:" + assertion_id, ts + cfg.token_ttl_s + _STATE_TTL_S, ts
+        if not self._seen.claim(
+            {"req:" + request_id: state_expires, "asr:" + assertion_id: ts + cfg.token_ttl_s + _STATE_TTL_S},
+            ts,
         ):
             raise SamlError("this response was already used (replay)")
         token = jwt.encode(
