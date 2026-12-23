@@ -42,6 +42,31 @@ def register(sub: Subparsers) -> None:
     )
     quota.add_argument("--operator", default=getpass.getuser())
     quota.set_defaults(handler=set_quota)
+    purge = sub.add_parser(
+        "retention-purge",
+        help="delete run code past each project's retention window, for the named tenants or all (operator action; schedule it)",
+    )
+    purge.add_argument("tenants", nargs="*", help="tenant ids; none means every tenant")
+    purge.add_argument(
+        "--interval-s", type=int, default=0, help="repeat every N seconds until stopped; 0 runs once"
+    )
+    purge.add_argument("--operator", default=getpass.getuser())
+    purge.set_defaults(handler=retention_purge)
+    dele = sub.add_parser(
+        "delete-content",
+        help="delete a tenant's stored run code on request: one run, one project or the whole tenant (operator action)",
+    )
+    dele.add_argument("tenant_id")
+    dele.add_argument("--project", help="limit to one project")
+    dele.add_argument("--run", help="limit to one run (needs --project)")
+    dele.add_argument(
+        "--reason", required=True, help="the request, ticket or case this answers; recorded in the audit log"
+    )
+    dele.add_argument(
+        "--yes", action="store_true", help="confirm: this destroys stored code and cannot be undone"
+    )
+    dele.add_argument("--operator", default=getpass.getuser())
+    dele.set_defaults(handler=delete_content)
     rv = sub.add_parser(
         "restore-verify",
         help="check a RESTORED copy of the database (never production) is intact: migrations, protections, audit chains, "
@@ -162,3 +187,60 @@ def restore_verify(args: argparse.Namespace) -> int:
         print(f"problem: {p}", file=sys.stderr)
     print("restore verified" if not problems else "restore NOT verified")
     return 2 if problems else 0
+
+
+def retention_purge(args: argparse.Namespace) -> int:
+    """Exit 0 = every project purged (or skipped under a hold), 2 = a project failed or the configuration is invalid. With
+    ``--interval-s`` it keeps running and exits 0 on Ctrl-C; a failed pass is reported and the next one still runs."""
+    import time
+
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import purge_retention as run_purge
+
+    try:
+        settings = load_settings(os.environ)
+    except ConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    failed = False
+    while True:
+        try:
+            results = run_purge(settings, args.tenants or None, args.operator)
+        except (psycopg.Error, RuntimeError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            results, failed = [], True
+        for r in results:
+            if r.error:
+                failed = True
+                print(f"error: {r.tenant_id}/{r.project_id}: {r.error}", file=sys.stderr)
+        print(f"purged {sum(r.removed for r in results)} objects in {len(results)} projects")
+        if args.interval_s <= 0:
+            return 2 if failed else 0
+        try:
+            time.sleep(args.interval_s)
+        except KeyboardInterrupt:
+            return 0
+
+
+def delete_content(args: argparse.Namespace) -> int:
+    """Exit 0 = done, 2 = refused (hold, unknown tenant or run, missing confirmation)."""
+    from evalry.access import AccessError
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import delete_content as run_delete
+
+    if not args.yes:
+        print(
+            "error: this deletes stored code and cannot be undone; repeat the command with --yes to confirm.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        runs, objects = run_delete(
+            load_settings(os.environ), args.tenant_id, project=args.project, run=args.run, reason=args.reason,
+            operator=args.operator,
+        )  # fmt: skip
+    except (ConfigError, AccessError, psycopg.Error) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"deleted the stored code of {runs} runs ({objects} objects); run records and scores are kept")
+    return 0

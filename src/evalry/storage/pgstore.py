@@ -24,7 +24,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import RetentionSetting
+from evalry.retention import ContentDeletion, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 from evalry.storage.backend import PendingValidation, suite_hash
 
@@ -239,6 +239,37 @@ class PostgresBackend:
                 (tenant_id, project_id),
             ).fetchall()
         return [Retirement.model_validate(r[0]) for r in rows]
+
+    def list_tenants(self) -> list[str]:
+        if self._admin_dsn is None:
+            raise RuntimeError(
+                "Listing tenants needs an admin connection. Pass admin_dsn to PostgresBackend."
+            )
+        with psycopg.connect(self._admin_dsn) as conn:
+            return [r[0] for r in conn.execute("SELECT tenant_id FROM tenants ORDER BY tenant_id")]
+
+    def list_projects(self, tenant_id: str) -> list[str]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT project_id FROM projects WHERE tenant_id = %s ORDER BY project_id", (tenant_id,)
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
+        with self._tx(tenant_id) as c:
+            return c.execute(
+                "INSERT INTO content_deletions (tenant_id, project_id, run_id, deletion) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (tenant_id, project_id, deletion.run_id, Jsonb(deletion.model_dump(mode="json"))),
+            ).rowcount == 1  # fmt: skip
+
+    def list_deletions(self, tenant_id: str, project_id: str) -> list[ContentDeletion]:
+        with self._tx(tenant_id) as c:
+            rows = c.execute(
+                "SELECT deletion FROM content_deletions WHERE tenant_id = %s AND project_id = %s ORDER BY run_id",
+                (tenant_id, project_id),
+            ).fetchall()
+        return [ContentDeletion.model_validate(r[0]) for r in rows]
 
     def put_quota(self, tenant_id: str, quota: TenantQuota) -> bool:
         with self._tx(tenant_id) as c:

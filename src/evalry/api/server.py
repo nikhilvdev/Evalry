@@ -17,6 +17,7 @@ from fastapi import FastAPI
 
 from evalry.access import Store
 from evalry.access.errors import Conflict
+from evalry.access.store import PurgeResult
 from evalry.api.app import create_app
 from evalry.api.core.auth import JwksKeys, KeyResolver, StaticKeys, TokenVerifier, Verifier, VerifierChain
 from evalry.api.core.saml import SamlConfig, SamlService, load_certs
@@ -329,6 +330,33 @@ def set_tenant_quota(
         return Store(audit, backend).set_tenant_quota(
             tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator
         )
+    finally:
+        if isinstance(backend, PostgresBackend):
+            backend.close()
+
+
+def _operator_store(settings: Settings) -> tuple[Store, Backend]:
+    backend, audit = build_stores(settings)
+    return Store(audit, backend, build_objects(settings)), backend
+
+
+def purge_retention(settings: Settings, tenants: list[str] | None, operator: str) -> list[PurgeResult]:
+    """Operator action: delete expired run code across tenants. Never reachable over HTTP; run it on a schedule."""
+    store, backend = _operator_store(settings)
+    try:
+        return store.purge_retention(tenants, operator=operator)
+    finally:
+        if isinstance(backend, PostgresBackend):
+            backend.close()
+
+
+def delete_content(
+    settings: Settings, tenant_id: str, *, project: str | None, run: str | None, reason: str, operator: str
+) -> tuple[int, int]:
+    """Operator action: delete stored run code on a tenant's request. Never reachable over HTTP."""
+    store, backend = _operator_store(settings)
+    try:
+        return store.delete_content(tenant_id, project=project, run=run, reason=reason, operator=operator)
     finally:
         if isinstance(backend, PostgresBackend):
             backend.close()

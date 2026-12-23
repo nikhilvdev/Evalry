@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from evalry.access.errors import AccessError, Conflict
+from evalry.access.errors import AccessError, Conflict, NotFound
 from evalry.access.model import Action
 from evalry.access.scoped.base import ScopedBase
-from evalry.retention import RetentionSetting, current, purgeable_digests
+from evalry.retention import ContentDeletion, RetentionSetting, current
 
 
 class RetentionMixin(ScopedBase):
@@ -73,27 +73,61 @@ class RetentionMixin(ScopedBase):
         Run records and scores stay, so aggregates, baselines and decisions survive. Under a hold, or with no window, nothing is
         deleted and the attempt is audited.
         """
+        from evalry.retention.purge import (
+            purge_expired,
+        )  # inside: purge imports access.errors, so a top-level import would cycle
+
         self._require_retention_admin("purge retention", project_id)
         self._resolve(project_id, Action.READ)  # an unknown project is NotFound, not a silent no-op
-        t, now = self._p.tenant_id, now or datetime.now(UTC)
-        setting = current(self._b.list_retention(t, project_id))
-        if setting is None or setting.hold or setting.code_days is None:
-            self._record(
-                "retention.purge_skipped",
-                project_id,
-                "-",
-                why="hold" if setting and setting.hold else "no window",
-            )
-            return 0
-        if self._s._objects is None:
-            raise AccessError("No object store is configured, so there is no stored code to purge.")
-        runs = [
-            r
-            for rid in self._b.list_runs(t, project_id)
-            if (r := self._b.get_run(t, project_id, rid)) is not None
-        ]
-        removed = sum(
-            self._s._objects.delete(t, project_id, d) for d in purgeable_digests(setting, runs, now)
+        return purge_expired(
+            self._b, self._s._objects, self._s._audit, self._p.tenant_id, project_id,
+            actor=self._p.subject, source="access", now=now or datetime.now(UTC),
+        )  # fmt: skip
+
+    def delete_run_content(
+        self, project_id: str, run_id: str, reason: str, *, now: datetime | None = None
+    ) -> tuple[ContentDeletion, bool]:
+        """Delete one run's stored code on request (tenant admin). Returns the record and whether it is new. Refused (409) under
+        a legal hold. The run's scores and the audit log stay."""
+        self._require_retention_admin("delete run content", project_id)
+        self._resolve(project_id, Action.READ)
+        return self._delete(project_id, run_id, reason, now)
+
+    def delete_project_content(
+        self, project_id: str, reason: str, *, now: datetime | None = None
+    ) -> tuple[int, int]:
+        """Delete the stored code of every run in the project (tenant admin): (runs newly deleted, objects removed)."""
+        from evalry.retention.purge import delete_project_content  # lazy: see purge_expired_code
+
+        self._require_retention_admin("delete project content", project_id)
+        self._resolve(project_id, Action.READ)
+        return delete_project_content(
+            self._b, self._s._objects, self._s._audit, self._p.tenant_id, project_id,
+            actor=self._p.subject, source="access", reason=_reason(reason), now=now or datetime.now(UTC),
+        )  # fmt: skip
+
+    def _delete(
+        self, project_id: str, run_id: str, reason: str, now: datetime | None
+    ) -> tuple[ContentDeletion, bool]:
+        from evalry.retention.purge import delete_run_content  # lazy: see purge_expired_code
+
+        return delete_run_content(
+            self._b, self._s._objects, self._s._audit, self._p.tenant_id, project_id, run_id,
+            actor=self._p.subject, source="access", reason=_reason(reason), now=now or datetime.now(UTC),
+        )  # fmt: skip
+
+    def content_deletion(self, project_id: str, run_id: str) -> ContentDeletion:
+        """The record that a run's code was deleted on request (viewer or higher)."""
+        self._resolve(project_id, Action.READ)
+        found = next(
+            (d for d in self._b.list_deletions(self._p.tenant_id, project_id) if d.run_id == run_id), None
         )
-        self._record("retention.purged", project_id, str(setting.version), objects=str(removed))
-        return removed
+        if found is None:
+            raise NotFound(f"The content of run {run_id!r} has not been deleted.")
+        return found
+
+
+def _reason(reason: str) -> str:
+    if not reason.strip():
+        raise AccessError("A deletion needs a reason: the request, ticket or case it answers.")
+    return reason.strip()

@@ -373,3 +373,85 @@ def test_a_saml_setup_that_cannot_start_says_why(tmp_path: Path, key_file: Path)
         build_app(load_settings({**env, "EVALRY_SAML_IDP_CERT_FILE": str(tmp_path / "missing.pem")}))
     with pytest.raises(ConfigError, match="https"):
         build_app(load_settings({**env, "EVALRY_SAML_IDP_SSO_URL": "http://idp.example.com/sso"}))
+
+
+# -- scheduled purge and deletion on request (operator commands) -----------------------------------------------------------
+
+
+def seeded(tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A dev SQLite store holding two old runs for acme, one in a project with a 30-day window; the env the commands read."""
+    from datetime import timedelta
+
+    from evalry.access import Principal, Role, Store
+    from evalry.audit.chain import AuditLog
+    from evalry.storage.objects import FileObjectStore
+
+    env = dev_env(key_file, EVALRY_DB_SQLITE=str(tmp_path / "db.sqlite"), EVALRY_OBJECT_DIR=str(tmp_path / "objects"),
+                  EVALRY_AUDIT_FILE=str(tmp_path / "audit.jsonl"))  # fmt: skip
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    store = Store(
+        AuditLog(tmp_path / "audit.jsonl"),
+        SQLiteBackend(tmp_path / "db.sqlite"),
+        FileObjectStore(tmp_path / "objects"),
+    )
+    store.bootstrap_tenant("acme", "admin", operator="ops")
+    admin = store.view(Principal("admin", "acme"))
+    for project in ("app", "other"):
+        admin.create_project(project)
+        admin.grant(project, "author", Role.AUTHOR)
+        record = RunRecord.model_validate(run_json(f"{project}-run"))
+        record = record.model_copy(
+            update={
+                "started_at": datetime.now(UTC) - timedelta(days=90),
+                "results": [record.results[0].model_copy(update={"code": f"code of {project}"})],
+            }
+        )
+        store.view(Principal("author", "acme")).put_run(project, record)
+    admin.set_retention("app", code_days=30)
+    return store, admin
+
+
+def test_the_scheduled_purge_command_deletes_expired_code_and_reports_a_clean_pass(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, admin = seeded(tmp_path, key_file, monkeypatch)
+    assert cli_main(["retention-purge", "--operator", "cron"]) == 0
+    assert "purged 1 objects in 2 projects" in capsys.readouterr().out
+    assert admin.get_run("app", "app-run").results[0].code == ""  # past its 30-day window
+    assert admin.get_run("other", "other-run").results[0].code == "code of other"  # no window: kept
+
+
+def test_the_purge_command_can_repeat_on_an_interval_until_stopped(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import time
+
+    seeded(tmp_path, key_file, monkeypatch)
+    sleeps: list[int] = []
+
+    def fake_sleep(seconds: int) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
+    assert cli_main(["retention-purge", "--interval-s", "3600"]) == 0
+    assert sleeps == [3600, 3600]
+    assert sum(line.startswith("purged ") for line in capsys.readouterr().out.splitlines()) == 2
+
+
+def test_delete_content_needs_confirmation_a_reason_and_respects_a_hold(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, admin = seeded(tmp_path, key_file, monkeypatch)
+    assert cli_main(["delete-content", "acme", "--reason", "ticket 1"]) == 2  # no --yes
+    assert "--yes" in capsys.readouterr().err
+    admin.set_retention("other", code_days=None, hold=True, reason="case 42")
+    assert cli_main(["delete-content", "acme", "--reason", "ticket 1", "--yes"]) == 2  # `other` is held
+    assert "legal hold" in capsys.readouterr().err
+    admin.set_retention("other", code_days=None)
+    assert cli_main(["delete-content", "acme", "--reason", "ticket 1", "--yes"]) == 0
+    assert "run records and scores are kept" in capsys.readouterr().out
+    assert admin.get_run("other", "other-run").results[0].code == ""
+    assert cli_main(["delete-content", "nobody", "--reason", "x", "--yes"]) == 2

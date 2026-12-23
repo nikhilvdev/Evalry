@@ -165,3 +165,22 @@ def test_the_cli_passes_an_intact_restore_and_fails_one_over_the_rpo(
     assert "over the 15 min RPO" in capsys.readouterr().err
     monkeypatch.delenv("EVALRY_RESTORE_DSN")
     assert main(["restore-verify"]) == 2
+
+
+def test_code_deleted_on_request_is_not_reported_as_lost(restored: tuple[Restored, FileObjectStore]) -> None:
+    r, objects = restored
+    with psycopg.connect(r.dsn) as c:
+        digest = c.execute(
+            "SELECT record->'results'->0->>'code_digest' FROM runs WHERE tenant_id = 'acme'"
+        ).fetchone()
+        run_id = c.execute("SELECT run_id FROM runs WHERE tenant_id = 'acme'").fetchone()
+    assert digest and digest[0] and run_id
+    objects.delete("acme", "app", digest[0])
+    assert not verify_restore(r.dsn, objects=objects).ok  # gone with no record: lost
+    deletion = (
+        f'{{"run_id":"{run_id[0]}","requested_by":"admin","requested_at":"2026-12-22T00:00:00Z",'
+        '"reason":"ticket 1","objects":1}'
+    )
+    with psycopg.connect(r.dsn, autocommit=True) as c:
+        c.execute("INSERT INTO content_deletions VALUES ('acme', 'app', %s, %s)", (run_id[0], deletion))
+    assert verify_restore(r.dsn, objects=objects).ok  # the immutable record says it was deliberate

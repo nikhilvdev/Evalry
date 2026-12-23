@@ -377,7 +377,37 @@ POST /v1/projects/{project_id}/retention/purge  # deletes code of runs older tha
 - A hold stops every purge until a later setting releases it. Each change is a new immutable version, audited.
 - Nothing runs the purge for you: call it from your own scheduler (for example daily). It is safe to repeat.
 - On a versioned S3 bucket, a purge leaves delete markers; add a lifecycle rule to expire old versions.
-- Deletion requests for a specific run, dataset or tenant are not built yet.
+- Deletion requests are covered below.
+
+### Scheduled purge
+
+Run the purge on a schedule as an operator (same environment as `bootstrap-tenant`, plus the object store settings):
+
+```
+uv run evalry retention-purge                 # every tenant, once (use a cron job or a Kubernetes CronJob)
+uv run evalry retention-purge acme --interval-s 86400   # one tenant, repeating daily until stopped
+```
+
+It deletes expired run code in every project that has a window, skips projects under a legal hold, and audits each pass
+(`retention.purged`, `retention.purge_skipped`, actor and source `operator`). Exit 2 if a project failed (for example no object
+store); the other projects are still purged.
+
+### Deletion requests
+
+A tenant admin can delete the stored code of one run or a whole project, with a required reason:
+
+```
+PUT /v1/projects/{project_id}/runs/{run_id}/content-deletion   {"reason": "ticket 77"}
+PUT /v1/projects/{project_id}/content-deletion                 {"reason": "offboarding"}
+GET /v1/projects/{project_id}/runs/{run_id}/content-deletion
+```
+
+The operator can do the same for a whole tenant: `uv run evalry delete-content acme --reason "offboarding" --yes` (add
+`--project` or `--run` to narrow it). Deletion is refused with 409 while a project is under a legal hold, is audited
+(`run.content_deleted`), and cannot be undone. Run records, scores, gate decisions and the audit log stay. Each deleted run gets an
+immutable record, so reading it returns empty `code` and `evalry restore-verify` does not report the code as lost. Repeating a
+request is safe; the first record stands. Dataset content is not covered: dataset versions are immutable and gates pin their
+hashes, so deleting one needs its own decision.
 
 
 ## Tenant quotas
