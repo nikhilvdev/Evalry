@@ -25,6 +25,7 @@ from evalry.audit.chain import AuditLog
 from evalry.billing.quota import TenantQuota
 from evalry.gates.hard import Environment
 from evalry.log import get_logger
+from evalry.retention import DatasetErasure
 from evalry.scheduler.jobs import JobQueue, JobStore
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.objects import FileObjectStore, ObjectStore, S3ObjectStore
@@ -409,6 +410,25 @@ def delete_content(
     store, backend = _operator_store(settings)
     try:
         return store.delete_content(tenant_id, project=project, run=run, reason=reason, operator=operator)
+    finally:
+        if isinstance(backend, PostgresBackend):
+            backend.close()
+
+
+def erase_dataset(
+    settings: Settings,
+    tenant_id: str,
+    project: str,
+    dataset_id: str,
+    version: str,
+    *,
+    reason: str,
+    operator: str,
+) -> tuple[DatasetErasure, bool]:
+    """Operator action: erase a dataset version's content (and its suites') on a tenant's request. Never reachable over HTTP."""
+    store, backend = _operator_store(settings)
+    try:
+        return store.erase_dataset(tenant_id, project, dataset_id, version, reason=reason, operator=operator)
     finally:
         if isinstance(backend, PostgresBackend):
             backend.close()

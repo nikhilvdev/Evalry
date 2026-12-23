@@ -66,3 +66,22 @@ class ContentDeletion(BaseModel):
         min_length=1, max_length=2_000, description="Why: the request, ticket or case it answers."
     )
     objects: int = Field(ge=0, description="How many stored code objects this deletion removed.")
+
+
+class DatasetErasure(BaseModel):
+    """A dataset version's content was erased on request: its items, its held-out items and the task copies in every suite built
+    from it. Immutable proof it was deliberate. The version's id and content hash stay, so a past run, baseline or gate decision
+    that pinned it still says exactly what it measured, but nothing new can run on it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    dataset_id: str
+    version: str
+    content_hash: str
+    requested_by: str
+    requested_at: datetime
+    reason: str = Field(min_length=1, max_length=2000)
+    items: int = Field(ge=0, description="Items erased, held-out ones included.")
+    suites: list[str] = Field(
+        default_factory=list, description="Suite versions whose task content was erased with it."
+    )

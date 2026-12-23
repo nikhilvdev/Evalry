@@ -89,6 +89,20 @@ def register(sub: Subparsers) -> None:
     )
     dele.add_argument("--operator", default=getpass.getuser())
     dele.set_defaults(handler=delete_content)
+    era = sub.add_parser(
+        "dataset-erase",
+        help="erase a dataset version's content and the task content of suites built from it, on a tenant's request (operator action)",
+    )
+    era.add_argument("tenant_id")
+    era.add_argument("project_id")
+    era.add_argument("dataset_id")
+    era.add_argument("version")
+    era.add_argument(
+        "--reason", required=True, help="the request, ticket or case this answers; recorded in the audit log"
+    )
+    era.add_argument("--yes", action="store_true", help="confirm: this destroys content and cannot be undone")
+    era.add_argument("--operator", default=getpass.getuser())
+    era.set_defaults(handler=dataset_erase)
     rv = sub.add_parser(
         "restore-verify",
         help="check a RESTORED copy of the database (never production) is intact: migrations, protections, audit chains, "
@@ -309,4 +323,32 @@ def worker_unbind(args: argparse.Namespace) -> int:
         return 2
     warning = " That was the last one: the tenant no longer checks logins." if left == 0 else ""
     print(f"worker {args.worker_id!r} is no longer bound.{warning}")
+    return 0
+
+
+def dataset_erase(args: argparse.Namespace) -> int:
+    """Exit 0 = erased (or already erased), 2 = refused (hold, unknown tenant or dataset, missing confirmation)."""
+    from evalry.access import AccessError
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import erase_dataset as run_erase
+
+    if not args.yes:
+        print(
+            "error: this destroys dataset content and cannot be undone; repeat the command with --yes to confirm.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        erasure, is_new = run_erase(
+            load_settings(os.environ), args.tenant_id, args.project_id, args.dataset_id, args.version,
+            reason=args.reason, operator=args.operator,
+        )  # fmt: skip
+    except (ConfigError, AccessError, psycopg.Error) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    suites = ", ".join(erasure.suites) or "none"
+    print(
+        f"{'erased' if is_new else 'already erased'}: {erasure.items} items of {erasure.dataset_id}@{erasure.version}; suites erased with it: {suites}. "
+        "Run records, scores and gate decisions are kept."
+    )
     return 0

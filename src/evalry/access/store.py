@@ -10,6 +10,7 @@ from evalry.access.scoped import ScopedStore
 from evalry.audit.chain import AuditLog
 from evalry.billing.quota import TenantQuota, current_quota
 from evalry.datasets import checks as dataset_checks
+from evalry.retention import DatasetErasure
 from evalry.storage.backend import Backend, MemoryBackend
 from evalry.storage.objects import ObjectStore
 
@@ -135,6 +136,23 @@ class Store:
             )
             runs, objects = runs + r, objects + o
         return runs, objects
+
+    def erase_dataset(
+        self, tenant_id: str, project: str, dataset_id: str, version: str, *, reason: str, operator: str,
+        now: datetime | None = None,
+    ) -> tuple["DatasetErasure", bool]:  # fmt: skip
+        """Operator action: erase a dataset version's content and that of suites built from it, on a tenant's request. Refused
+        under a legal hold; safe to repeat (the first record stands)."""
+        from evalry.retention.purge import erase_dataset  # lazy: see purge_retention
+
+        if tenant_id not in self._b.list_tenants():
+            raise NotFound(f"Tenant {tenant_id!r} does not exist.")
+        if not reason.strip():
+            raise AccessError("An erasure needs a reason: the request, ticket or case it answers.")
+        return erase_dataset(
+            self._b, self._audit, tenant_id, project, dataset_id, version, actor=operator, source="operator",
+            reason=reason.strip(), now=now or datetime.now(UTC),
+        )  # fmt: skip
 
     def view(self, principal: Principal) -> "ScopedStore":
         return ScopedStore(self, principal)

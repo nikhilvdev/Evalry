@@ -18,7 +18,7 @@ from evalry.gates.attestation import WorkerKey, WorkerKeyRevocation
 from evalry.gates.baseline import Baseline, Retirement
 from evalry.gates.hard import GateDecision
 from evalry.judge.calibration import CalibrationRecord
-from evalry.retention import ContentDeletion, RetentionSetting
+from evalry.retention import ContentDeletion, DatasetErasure, RetentionSetting
 from evalry.schemas import RunRecord, SuiteSource, Task
 
 
@@ -118,6 +118,19 @@ class Backend(Protocol):
         ...
 
     def list_projects(self, tenant_id: str) -> list[str]: ...
+    def erase_dataset(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str, *, requested_by: str, requested_at: datetime,
+        reason: str,
+    ) -> tuple[DatasetErasure, bool] | None:  # fmt: skip
+        """Erase a version's items and held-out items and the task content of every suite built from it, in one step, keeping
+        ids and hashes, and record why. Returns the record and whether it is new (asking again returns the first); None if the
+        version does not exist."""
+        ...
+
+    def get_dataset_erasure(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetErasure | None: ...
+
     def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
         """False if this run's content was already deleted (the first record stands)."""
         ...
@@ -253,6 +266,7 @@ class MemoryBackend:
         self._calibrations: dict[tuple[str, str], list[CalibrationRecord]] = {}
         self._baselines: dict[tuple[str, str], dict[str, Baseline]] = {}
         self._retirements: dict[tuple[str, str], dict[str, Retirement]] = {}
+        self._erasures: dict[tuple[str, str, str, str], DatasetErasure] = {}
         self._deletions: dict[tuple[str, str], dict[str, ContentDeletion]] = {}
         self._quotas: dict[str, dict[int, TenantQuota]] = {}
         self._retention: dict[tuple[str, str], dict[int, RetentionSetting]] = {}
@@ -409,6 +423,41 @@ class MemoryBackend:
     def list_projects(self, tenant_id: str) -> list[str]:
         with self._lock:
             return sorted(p for t, p in self._projects if t == tenant_id)
+
+    def erase_dataset(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str, *, requested_by: str, requested_at: datetime,
+        reason: str,
+    ) -> tuple[DatasetErasure, bool] | None:  # fmt: skip
+        with self._lock:
+            key = (tenant_id, project_id, dataset_id, version)
+            record = self._datasets.get(key)
+            if record is None:
+                return None
+            if key in self._erasures:
+                return self._erasures[key], False
+            suites = sorted(
+                v for (t, p, v), src in self._suite_sources.items()
+                if (t, p) == (tenant_id, project_id) and (src.dataset_id, src.version) == (dataset_id, version)
+            )  # fmt: skip
+            erasure = DatasetErasure(
+                dataset_id=dataset_id, version=version, content_hash=record.content_hash, requested_by=requested_by,
+                requested_at=requested_at, reason=reason, suites=suites,
+                items=len(record.items) + len(self._held_out.get(key, [])),
+            )  # fmt: skip
+            self._erasures[key] = erasure
+            self._datasets[key] = record.model_copy(
+                update={"items": [], "held_out_gradable": [], "held_out_tags": {}}
+            )
+            self._held_out[key] = []
+            for v in suites:
+                self._suites[(tenant_id, project_id, v)] = []
+            return erasure, True
+
+    def get_dataset_erasure(
+        self, tenant_id: str, project_id: str, dataset_id: str, version: str
+    ) -> DatasetErasure | None:
+        with self._lock:
+            return self._erasures.get((tenant_id, project_id, dataset_id, version))
 
     def put_deletion(self, tenant_id: str, project_id: str, deletion: ContentDeletion) -> bool:
         with self._lock:
