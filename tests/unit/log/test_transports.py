@@ -16,7 +16,7 @@ def test_otlp_endpoint_adds_a_logs_exporter() -> None:
 
 def test_otlp_endpoint_without_the_otel_extra_fails_loudly() -> None:
     try:
-        import opentelemetry.sdk  # noqa: F401
+        import opentelemetry.sdk  # type: ignore[import-not-found,unused-ignore]  # noqa: F401
     except ImportError:
         with pytest.raises(RuntimeError, match=r"logquill\[otel\]"):
             build_transports({"EVALRY_OTLP_ENDPOINT": "http://localhost:4318"})

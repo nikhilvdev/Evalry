@@ -12,7 +12,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from lxml import etree  # type: ignore[import-untyped]
-from signxml import XMLSigner, methods
+from signxml import methods
+from signxml.signer import XMLSigner
 
 ACS = "https://evalry.example.com/saml/acs"
 SP = "https://evalry.example.com/saml/metadata"
@@ -39,8 +40,10 @@ class Idp:
 
     @property
     def key_pem(self) -> bytes:
-        return self.key.private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        return bytes(
+            self.key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
         )
 
 
@@ -102,11 +105,11 @@ def build_response(
     node = root.find(f"{{{SAML}}}Assertion")
     if sign in ("assertion", "both"):
         signed = signer_for("").sign(
-            node, key=use.key_pem, cert=use.cert_pem, reference_uri=f"#{assertion_id}"
+            node, key=use.key_pem, cert=use.cert_pem.decode(), reference_uri=f"#{assertion_id}"
         )
         root.replace(node, signed)
     if sign in ("response", "both"):
-        root = signer_for("").sign(root, key=use.key_pem, cert=use.cert_pem, reference_uri="#_resp1")
+        root = signer_for("").sign(root, key=use.key_pem, cert=use.cert_pem.decode(), reference_uri="#_resp1")
     if (
         extra_assertion_first
     ):  # signature wrapping: a forged, unsigned assertion placed before the genuine signed one

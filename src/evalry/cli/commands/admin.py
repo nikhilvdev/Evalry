@@ -50,6 +50,20 @@ def register(sub: Subparsers) -> None:
     )
     quota.add_argument("--operator", default=getpass.getuser())
     quota.set_defaults(handler=set_quota)
+    bind = sub.add_parser(
+        "worker-bind",
+        help="allow only one database login to complete jobs signed by a worker id (operator action); binds from then on for the tenant",
+    )
+    bind.add_argument("tenant_id")
+    bind.add_argument("worker_id", help="a worker id with a registered key (evalry worker-key-add)")
+    bind.add_argument("login", help="the database role the worker connects as (for example evalry_w_acme)")
+    bind.add_argument("--operator", default=getpass.getuser())
+    bind.set_defaults(handler=worker_bind)
+    unbind = sub.add_parser("worker-unbind", help="remove a worker's login binding (operator action)")
+    unbind.add_argument("tenant_id")
+    unbind.add_argument("worker_id")
+    unbind.add_argument("--operator", default=getpass.getuser())
+    unbind.set_defaults(handler=worker_unbind)
     purge = sub.add_parser(
         "retention-purge",
         help="delete run code past each project's retention window, for the named tenants or all (operator action; schedule it)",
@@ -254,4 +268,45 @@ def delete_content(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"deleted the stored code of {runs} runs ({objects} objects); run records and scores are kept")
+    return 0
+
+
+def worker_bind(args: argparse.Namespace) -> int:
+    """Exit 0 = bound, 2 = refused (no such key or login, or no PostgreSQL configured)."""
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import bind_worker as run_bind
+
+    try:
+        previous = run_bind(
+            load_settings(os.environ), args.tenant_id, args.worker_id, args.login, args.operator
+        )
+    except (ConfigError, psycopg.Error) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    note = f" (replacing {previous!r})" if previous and previous != args.login else ""
+    print(
+        f"worker {args.worker_id!r} is bound to login {args.login!r}{note}. In tenant {args.tenant_id!r}, a result signed by a worker "
+        "can now only be completed by the login bound to it: bind every worker you run there."
+    )
+    return 0
+
+
+def worker_unbind(args: argparse.Namespace) -> int:
+    """Exit 0 = removed, 2 = there was no such binding or the configuration is invalid."""
+    from evalry.api.server import ConfigError, load_settings
+    from evalry.api.server import unbind_worker as run_unbind
+
+    try:
+        left = run_unbind(load_settings(os.environ), args.tenant_id, args.worker_id, args.operator)
+    except (ConfigError, psycopg.Error) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if left is None:
+        print(
+            f"error: worker {args.worker_id!r} has no login binding in tenant {args.tenant_id!r}.",
+            file=sys.stderr,
+        )
+        return 2
+    warning = " That was the last one: the tenant no longer checks logins." if left == 0 else ""
+    print(f"worker {args.worker_id!r} is no longer bound.{warning}")
     return 0

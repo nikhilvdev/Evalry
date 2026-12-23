@@ -300,3 +300,19 @@ def test_a_token_whose_algorithm_does_not_fit_the_verifiers_key_is_a_401_not_a_c
     rsa_verifier = TokenVerifier(issuer=ISS, audience=AUD, keys=StaticKeys(make_idp().cert.public_key()))
     with pytest.raises(AuthError):  # used to escape as TypeError and surface as a 500
         rsa_verifier.verify(es256_token)
+
+
+def test_a_response_cannot_be_replayed_against_a_second_instance_sharing_the_replay_cache(env: Env) -> None:
+    from evalry.api.core.saml import MemoryReplayCache
+
+    shared = MemoryReplayCache()  # stands in for the database both instances use
+    cfg = env.service.config
+    a = SamlService(cfg, env.key, clock=lambda: env.now, replay=shared)
+    b = SamlService(
+        cfg, env.key, clock=lambda: env.now, replay=shared
+    )  # same token key: the relay state verifies on both
+    url = a.login_url()
+    response = build_response(env.idp, request_id_from(url))
+    a.consume(response, relay_state_from(url))
+    with pytest.raises(SamlError, match="already used"):
+        b.consume(response, relay_state_from(url))

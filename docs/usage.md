@@ -162,6 +162,23 @@ To rotate, register a new worker id before revoking the old one. `evalry worker-
 gate with `require_held_out` is refused with `409` unless the tenant has registered a worker key; elsewhere, with no keys,
 the record's own held-out list is still trusted.
 
+**Bind a worker to its database login.** A signature alone proves someone held the worker's key. To also prove the result came
+from the worker's own database login, the operator binds them (same environment as `bootstrap-tenant`):
+
+```
+uv run evalry worker-bind acme w1 evalry_w_acme   # w1 must have a registered key; the login must exist and be able to log in
+uv run evalry worker-unbind acme w1
+```
+
+From the first binding on, PostgreSQL itself refuses to complete a job whose result is signed by worker W unless the session is
+logged in as the role bound to W, so a stolen signing key used from another login is rejected, whatever the application does.
+Bind every worker you run in that tenant: a signed result from an unbound worker id is refused too. Results with no signature
+are not affected (they never count as held-out), tenants with no bindings behave as before, and removing the last binding turns
+the check off for the tenant (the command says so). Bindings are operator-only, live in `worker_logins` (migration 0026), cannot
+be read or written by the API or worker roles, and each change is in the tenant's audit chain (`worker.bound`, `worker.unbound`).
+A refused completion fails the job's attempt loudly in the worker log, and the job is retried and then fails. Not built: a list
+command (query `worker_logins` with the admin connection) and binding on the dev SQLite store, which has no database logins.
+
 The local `evalry gate` has no registry, so it refuses a rule that pins a dataset.
 
 ### Gating on a regression against a baseline
@@ -429,7 +446,7 @@ uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500 --max-m
   the limit by what was already queued. Per-run and per-project budgets still apply.
 - `--max-storage-mb`: a run whose code would take the tenant's stored code over this is refused with `429` and stores nothing.
   Identical code another run already stores is counted again (conservative). Delete content (see retention) to free space.
-- Not built: binding a worker id to a login, and a running spend total (the month's spend is summed from run records).
+- Not built: a running spend total (the month's spend is summed from run records).
 
 ## Plugins and interface versions
 
@@ -480,7 +497,10 @@ or entities, issuer, audience, recipient, validity window, an authentication sta
 sign-in this server started. Each request and assertion works once. Not supported: encrypted assertions, signed AuthnRequests,
 single logout, IdP-initiated sign-in.
 
-Limits: the replay cache is in memory, so with several API instances a response could be replayed once per instance within its
-short validity (move it to the database first); the token is returned as JSON, so a browser app must collect it itself; there is
+Replay protection: with PostgreSQL (`EVALRY_DB_APP_DSN`) each request and assertion id is recorded in the database (`saml_seen`,
+migration 0025), so a response is accepted once across all API instances; expired ids are deleted as sign-ins happen. Without
+PostgreSQL (dev) the ids live in the process, which is right for one instance only.
+
+Limits: the token is returned as JSON, so a browser app must collect it itself; there is
 no session revocation, so keep the lifetime short. Tested against a simulated identity provider only, not yet a real one
 (Okta, Entra ID, Keycloak): do that in staging before relying on it.
