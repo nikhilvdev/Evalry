@@ -40,6 +40,14 @@ def register(sub: Subparsers) -> None:
         type=int,
         help="jobs waiting in the queue; a run that would exceed it is refused (429)",
     )
+    quota.add_argument(
+        "--max-monthly-spend-usd",
+        type=float,
+        help="spend on finished jobs per calendar month (UTC); at it, no new job starts",
+    )
+    quota.add_argument(
+        "--max-storage-mb", type=int, help="stored run code; a run that would exceed it is refused (429)"
+    )
     quota.add_argument("--operator", default=getpass.getuser())
     quota.set_defaults(handler=set_quota)
     purge = sub.add_parser(
@@ -127,12 +135,15 @@ def set_quota(args: argparse.Namespace) -> int:
         q = apply_quota(
             load_settings(os.environ), args.tenant_id,
             max_concurrent=args.max_concurrent, max_queued=args.max_queued, operator=args.operator,
+            max_monthly_spend_usd=args.max_monthly_spend_usd,
+            max_storage_bytes=args.max_storage_mb * 1024 * 1024 if args.max_storage_mb else None,
         )  # fmt: skip
     except (ConfigError, Conflict, psycopg.Error, ValidationError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(
-        f"tenant {args.tenant_id!r} quota v{q.version}: max_concurrent={q.max_concurrent} max_queued={q.max_queued}"
+        f"tenant {args.tenant_id!r} quota v{q.version}: max_concurrent={q.max_concurrent} max_queued={q.max_queued} "
+        f"max_monthly_spend_usd={q.max_monthly_spend_usd} max_storage_bytes={q.max_storage_bytes}"
     )
     return 0
 

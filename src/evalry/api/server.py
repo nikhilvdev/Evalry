@@ -322,14 +322,16 @@ def bootstrap_tenant(settings: Settings, tenant_id: str, admin_subject: str, ope
 
 
 def set_tenant_quota(
-    settings: Settings, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str
-) -> TenantQuota:
+    settings: Settings, tenant_id: str, *, max_concurrent: int | None, max_queued: int | None, operator: str,
+    max_monthly_spend_usd: float | None = None, max_storage_bytes: int | None = None,
+) -> TenantQuota:  # fmt: skip
     """Operator action: set a tenant's limits. Never reachable over HTTP, so a tenant cannot raise its own."""
     backend, audit = build_stores(settings)
     try:
         return Store(audit, backend).set_tenant_quota(
-            tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator
-        )
+            tenant_id, max_concurrent=max_concurrent, max_queued=max_queued, operator=operator,
+            max_monthly_spend_usd=max_monthly_spend_usd, max_storage_bytes=max_storage_bytes,
+        )  # fmt: skip
     finally:
         if isinstance(backend, PostgresBackend):
             backend.close()

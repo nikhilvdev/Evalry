@@ -455,3 +455,26 @@ def test_delete_content_needs_confirmation_a_reason_and_respects_a_hold(
     assert "run records and scores are kept" in capsys.readouterr().out
     assert admin.get_run("other", "other-run").results[0].code == ""
     assert cli_main(["delete-content", "nobody", "--reason", "x", "--yes"]) == 2
+
+
+def test_tenant_quota_set_takes_spend_and_storage_limits(
+    tmp_path: Path, key_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store, _ = seeded(tmp_path, key_file, monkeypatch)
+    args = [
+        "tenant-quota-set",
+        "acme",
+        "--max-monthly-spend-usd",
+        "250.5",
+        "--max-storage-mb",
+        "2",
+        "--operator",
+        "ops",
+    ]
+    assert cli_main(args) == 0
+    assert "max_monthly_spend_usd=250.5 max_storage_bytes=2097152" in capsys.readouterr().out
+    quota = store._b.list_quotas("acme")[-1]
+    assert (quota.max_monthly_spend_usd, quota.max_storage_bytes) == (250.5, 2 * 1024 * 1024)
+    assert (
+        cli_main(["tenant-quota-set", "acme", "--max-monthly-spend-usd", "0", "--operator", "ops"]) == 2
+    )  # must be positive

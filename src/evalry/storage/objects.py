@@ -39,6 +39,10 @@ class ObjectStore(Protocol):
         """Remove the object (retention purge). False if it was already absent."""
         ...
 
+    def usage(self, tenant_id: str) -> int:
+        """Bytes the tenant stores across all its projects (for the storage quota)."""
+        ...
+
 
 def _key(tenant_id: str, project_id: str, digest: str | None = None) -> str:
     for name, value in (("tenant_id", tenant_id), ("project_id", project_id)):
@@ -87,6 +91,11 @@ class FileObjectStore:
             return False
         return True
 
+    def usage(self, tenant_id: str) -> int:
+        # shortcut: walks the tenant's files on every check; keep a running total if a tenant holds millions of objects.
+        _key(tenant_id, "p")  # validates the id
+        return sum(f.stat().st_size for f in (self.root / tenant_id).rglob("*") if f.is_file())
+
 
 class S3ObjectStore:
     """``client`` is a boto3 S3 client; the bucket must exist with versioning and server-side encryption set by the operator."""
@@ -113,6 +122,13 @@ class S3ObjectStore:
         existed = self.get(tenant_id, project_id, digest) is not None
         self.client.delete_object(Bucket=self.bucket, Key=key)
         return existed
+
+    def usage(self, tenant_id: str) -> int:
+        _key(tenant_id, "p")  # validates the id
+        pages = self.client.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=f"{tenant_id}/"
+        )
+        return int(sum(o["Size"] for page in pages for o in page.get("Contents", [])))
 
 
 def objects_from_env(env: Mapping[str, str]) -> ObjectStore | None:

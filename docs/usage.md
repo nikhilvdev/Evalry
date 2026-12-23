@@ -416,7 +416,7 @@ An operator limits what one tenant can use, so it cannot starve the others. A te
 API route for it, only this command (same environment as `bootstrap-tenant`):
 
 ```
-uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500
+uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500 --max-monthly-spend-usd 2000 --max-storage-mb 10240
 ```
 
 - `--max-concurrent`: jobs running at once across the tenant's projects. Workers read it from the database when they claim a
@@ -424,7 +424,12 @@ uv run evalry tenant-quota-set acme --max-concurrent 10 --max-queued 500
 - `--max-queued`: a run request that would push the tenant's waiting jobs over this is refused with `429` and queues nothing.
   The check is not atomic, so two simultaneous requests can overshoot it slightly.
 - Each change is a new immutable version and is audited. The same limits again change nothing; an omitted limit is removed.
-- Not built: spend and storage quotas (spend already has per-run and per-project budgets), and binding a worker id to a login.
+- `--max-monthly-spend-usd`: once the tenant's recorded runs this calendar month (UTC) cost this much, a new run request is
+  refused with `429`. Spend is counted when a run is recorded, so runs still in flight are not in it and a run can overshoot
+  the limit by what was already queued. Per-run and per-project budgets still apply.
+- `--max-storage-mb`: a run whose code would take the tenant's stored code over this is refused with `429` and stores nothing.
+  Identical code another run already stores is counted again (conservative). Delete content (see retention) to free space.
+- Not built: binding a worker id to a login, and a running spend total (the month's spend is summed from run records).
 
 ## Plugins and interface versions
 
