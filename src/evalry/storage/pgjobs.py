@@ -17,7 +17,15 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from evalry.scheduler.jobs import DEFAULT_TENANT_CONCURRENCY, Job, Priority, ProjectLimits, Stage, State
+from evalry.scheduler.jobs import (
+    DEFAULT_TENANT_CONCURRENCY,
+    Job,
+    Priority,
+    ProjectLimits,
+    QueueFull,
+    Stage,
+    State,
+)
 from evalry.schemas import DatasetRef, SampleResult, Task
 from evalry.storage.pgstore import UnsafeConnection
 
@@ -141,6 +149,44 @@ class PostgresJobQueue:
             ).fetchone()
         assert row is not None
         return _job(row)
+
+    def submit_many(self, jobs: list[Job], *, max_queued: int | None = None) -> list[Job]:
+        """All or none, in one transaction. A per-tenant advisory lock serialises concurrent requests, so the count that
+        decides ``max_queued`` includes every request that got in before this one."""
+        if not jobs:
+            return []
+        with self._tx() as conn:
+            if max_queued is not None:
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("queued:" + jobs[0].tenant_id,)
+                )
+            added = 0
+            for job in jobs:
+                added += conn.execute(
+                    "INSERT INTO jobs (tenant_id, key, project_id, task_id, sample, stage, priority, max_attempts, run_id, suite_version, dataset, held_out) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, key) DO NOTHING",
+                    (job.tenant_id, job.key, job.project_id, job.task_id, job.sample, job.stage.value,
+                     int(job.priority), job.max_attempts, job.run_id, job.suite_version,
+                     Jsonb(job.dataset.model_dump()) if job.dataset else None, job.held_out),
+                ).rowcount  # fmt: skip
+            if max_queued is not None and added:
+                row = conn.execute(
+                    "SELECT count(*) FROM jobs WHERE tenant_id = %s AND state = 'queued'",
+                    (jobs[0].tenant_id,),
+                ).fetchone()
+                total = int(row[0]) if row else 0
+                if total > max_queued:
+                    raise QueueFull(
+                        total - added, added, max_queued
+                    )  # leaving the block rolls the inserts back
+            rows = {
+                r[1]: r
+                for r in conn.execute(
+                    f"SELECT {_COLS} FROM jobs WHERE tenant_id = %s AND key = ANY(%s)",
+                    (jobs[0].tenant_id, [j.key for j in jobs]),
+                )
+            }
+        return [_job(rows[j.key]) for j in jobs]
 
     def recover(self) -> int:
         """Requeue jobs whose worker's lease ran out; fail those with no attempts left. Safe while other workers are live."""

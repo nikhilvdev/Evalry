@@ -1,6 +1,6 @@
 import pytest
 
-from evalry.scheduler.jobs import Job, JobQueue, Priority, ProjectLimits, Stage, State, job_key
+from evalry.scheduler.jobs import Job, JobQueue, Priority, ProjectLimits, QueueFull, Stage, State, job_key
 from evalry.schemas import SampleResult
 
 
@@ -158,3 +158,14 @@ def test_the_default_tenant_cap_is_twenty_and_a_cap_below_one_is_refused() -> No
     assert sum(q.claim() is not None for _ in range(30)) == 20
     with pytest.raises(ValueError, match="at least 1"):
         JobQueue(tenant_max_concurrent=0)
+
+
+def test_submit_many_is_all_or_nothing_under_the_queue_limit() -> None:
+    q = JobQueue()
+    first = [Job(key=f"a{i}", tenant_id="t", project_id="p", task_id=f"a{i}", sample=0) for i in range(3)]
+    assert len(q.submit_many(first, max_queued=4)) == 3
+    more = [Job(key=f"b{i}", tenant_id="t", project_id="p", task_id=f"b{i}", sample=0) for i in range(2)]
+    with pytest.raises(QueueFull):
+        q.submit_many(more, max_queued=4)
+    assert q.queued("t") == 3  # none of the refused batch got in
+    assert len(q.submit_many(first, max_queued=4)) == 3  # already queued: not new, not refused

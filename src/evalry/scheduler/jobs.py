@@ -98,10 +98,23 @@ DEFAULT_TENANT_CONCURRENCY = 20
 """Jobs one tenant may have running at once, across all its projects. Over it, jobs wait in the queue; nothing is rejected."""
 
 
+class QueueFull(Exception):
+    """A submission would push a tenant's waiting jobs past its queue limit."""
+
+    def __init__(self, waiting: int, wanted: int, limit: int) -> None:
+        super().__init__(f"{wanted} new jobs on top of {waiting} waiting exceeds the limit of {limit}")
+        self.waiting, self.wanted, self.limit = waiting, wanted, limit
+
+
 class JobStore(Protocol):
     """What the worker needs from a queue: ``JobQueue`` (in-process) or ``PostgresJobQueue`` (durable, many workers)."""
 
     def submit(self, job: Job) -> Job: ...
+    def submit_many(self, jobs: list[Job], *, max_queued: int | None = None) -> list[Job]:
+        """Submit all of ``jobs`` or none: with ``max_queued``, raise ``QueueFull`` when the tenant's waiting jobs plus the
+        new ones would pass it. The count and the insert are one atomic step, so concurrent requests cannot both fit."""
+        ...
+
     def claim(self) -> Job | None: ...
     def complete(self, key: str, result: SampleResult) -> None: ...
     def fail(self, key: str, error: str) -> None: ...
@@ -155,6 +168,19 @@ class JobQueue:
             self._jobs[job.key] = job
             self._order[job.key] = next(self._seq)
             return job
+
+    def submit_many(self, jobs: list[Job], *, max_queued: int | None = None) -> list[Job]:
+        with self._lock:
+            new = {j.key: j for j in jobs if j.key not in self._jobs}
+            if max_queued is not None and new:
+                tenant = next(iter(new.values())).tenant_id  # one run is one tenant
+                waiting = sum(j.tenant_id == tenant and j.state is State.QUEUED for j in self._jobs.values())
+                if waiting + len(new) > max_queued:
+                    raise QueueFull(waiting, len(new), max_queued)
+            for key, j in new.items():
+                self._jobs[key] = j
+                self._order[key] = next(self._seq)
+            return [self._jobs[j.key] for j in jobs]
 
     def claim(self) -> Job | None:
         """Next runnable job: best priority first, FIFO within it, skipping projects at their concurrency or budget limit and

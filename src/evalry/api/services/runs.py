@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from evalry.access import Action, Conflict, NotFound, QuotaExceeded, ScopedStore
 from evalry.api.core.deps import AppContext
 from evalry.api.schemas.runs import RunRequest, RunStatus
-from evalry.scheduler.jobs import Job, JobStore, Priority, State
+from evalry.scheduler.jobs import Job, JobStore, Priority, QueueFull, State
 from evalry.scheduler.worker import collect, submit_run
 from evalry.schemas import DatasetRef, RunRecord
 
@@ -72,14 +72,9 @@ def request_run(
         )
     queue = ctx.queue_for(scope.tenant_id)
     quota = scope.tenant_quota()
-    if quota and quota.max_queued is not None:
-        wanted = len(tasks) * body.samples
-        waiting = queue.queued(scope.tenant_id)
-        if waiting + wanted > quota.max_queued:
-            raise QuotaExceeded(
-                f"This run adds {wanted} jobs to the {waiting} already waiting, over your tenant's limit of {quota.max_queued} "
-                "queued jobs. Wait for queued jobs to finish, run fewer samples, or ask your platform operator to raise the limit."
-            )
+    max_queued = quota.max_queued if quota else None
+    if max_queued is not None:  # a cheap early refusal; submit_many below is what enforces it atomically
+        _check_queue_room(queue.queued(scope.tenant_id), len(tasks) * body.samples, max_queued)
     if quota and quota.max_monthly_spend_usd is not None:
         spent = scope.tenant_spend_this_month(datetime.now(UTC))
         if spent >= quota.max_monthly_spend_usd:
@@ -87,13 +82,25 @@ def request_run(
                 f"Your tenant has spent ${spent:.2f} this month, at its limit of ${quota.max_monthly_spend_usd:.2f}. "
                 "Wait for the month to roll over (UTC) or ask your platform operator to raise the limit."
             )
-    jobs = submit_run(
-        queue, tasks, project_id=project_id, suite_version=body.suite_version,
-        generator_hash=generator_hash, samples=body.samples, priority=Priority[body.priority.upper()],
-        audit=ctx.audit, actor=scope.subject, tenant_id=scope.tenant_id, run_id=run_id,
-        dataset=dataset, held_out_ids=held_ids,
-    )  # fmt: skip
+    try:
+        jobs = submit_run(
+            queue, tasks, project_id=project_id, suite_version=body.suite_version,
+            generator_hash=generator_hash, samples=body.samples, priority=Priority[body.priority.upper()],
+            audit=ctx.audit, actor=scope.subject, tenant_id=scope.tenant_id, run_id=run_id,
+            dataset=dataset, held_out_ids=held_ids, max_queued=max_queued,
+        )  # fmt: skip
+    except QueueFull as e:  # another request filled the queue between the early check and the insert
+        _check_queue_room(e.waiting, e.wanted, e.limit)
+        raise
     return {"run_id": run_id, "jobs": len(jobs)}
+
+
+def _check_queue_room(waiting: int, wanted: int, limit: int) -> None:
+    if waiting + wanted > limit:
+        raise QuotaExceeded(
+            f"This run adds {wanted} jobs to the {waiting} already waiting, over your tenant's limit of {limit} "
+            "queued jobs. Wait for queued jobs to finish, run fewer samples, or ask your platform operator to raise the limit."
+        )
 
 
 def run_status(scope: ScopedStore, ctx: AppContext, project_id: str, run_id: str) -> RunStatus:
