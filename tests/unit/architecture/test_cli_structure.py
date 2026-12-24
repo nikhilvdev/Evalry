@@ -9,7 +9,7 @@ from evalry.cli.commands import COMMANDS
 
 CLI = Path(cli_package.__file__).parent
 SUBCOMMANDS = {
-    "run", "suite", "compare", "gate", "worker", "node-check", "reap", "snapshot", "judge-calibrate", "health",
+    "api", "run", "suite", "compare", "gate", "worker", "node-check", "reap", "snapshot", "judge-calibrate", "health",
     "monitor", "migrate", "bootstrap-tenant", "tenant-quota-set", "worker-bind", "worker-unbind", "plugins", "retention-purge", "delete-content", "dataset-erase", "restore-verify", "dataset-validate", "suite-push", "dataset-from-tasks", "dataset-check", "dataset-push", "dataset-move", "baseline-approve", "baseline-retire", "baseline-list", "worker-keygen", "worker-key-add", "worker-key-revoke", "worker-key-list", "audit-export", "audit-verify", "decision-verify",
 }  # fmt: skip
 

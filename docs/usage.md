@@ -338,6 +338,30 @@ The API is described by an OpenAPI document: served at `/openapi.json` and commi
 which a test keeps in step with the code. Regenerate it after an intended API change with
 `uv run python -m evalry.api.contract > schemas/openapi.json` and review the diff: it is the public contract.
 
+### Every API operation from the command line
+
+`evalry api` has a command for every operation in that contract, generated from it, so the CLI can never fall behind the API (a
+test fails if an operation has no command). `evalry api --help` lists them; `evalry api OPERATION --help` shows one:
+
+```
+export EVALRY_API=https://evalry.example.com EVALRY_TOKEN=...      # the token is never a flag
+uv run evalry api create-project --project-id app
+uv run evalry api grant-role app alice --role author
+uv run evalry api request-run app --suite-version s1 --samples 5 --generator claude
+uv run evalry api run-status app RUN_ID
+uv run evalry api set-retention app --code-days 90
+uv run evalry api erase-dataset app ds v1 --reason "ticket 77"
+uv run evalry api record-gate-decision app RUN_ID --body-file rule.json   # lists and objects come from JSON
+```
+
+Path parameters are arguments, query parameters and simple body fields are flags (`--code-days null` clears a nullable field),
+and a whole body can come from `--body '{...}'` or `--body-file FILE` (`-` for stdin), with flags overriding it. The answer is
+printed as JSON on stdout and the HTTP status on stderr; exit 0 on success, 2 on any refusal, with the API's message. Operation
+names are the operation ids in kebab case (`listDatasetItems` is `list-dataset-items`). The hand-written commands (`suite-push`,
+`dataset-push`, `worker-key-add`, `baseline-approve` and others) stay: they check files locally and print readable output. Operator
+actions that need the database (`bootstrap-tenant`, `tenant-quota-set`, `worker-bind`, `retention-purge`, `delete-content`,
+`dataset-erase`, `restore-verify`, `migrate`) are not API operations and have their own commands.
+
 ## 5. Develop
 
 **Where API code goes.** `evalry/api/` is layered, and dependencies point one way (router, service, store); a test checks it.
