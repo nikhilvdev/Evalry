@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from evalry.cli.commands import (
     admin,
+    api,
     audit,
     baselines,
     compare,
@@ -40,4 +41,5 @@ COMMANDS: list[Callable[[Subparsers], None]] = [
     judge.register,  # judge-calibrate
     reports.register,  # health, monitor
     admin.register,  # migrate, bootstrap-tenant
+    api.register,  # api: every API operation, generated from the contract
 ]
