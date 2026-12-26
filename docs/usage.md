@@ -509,9 +509,19 @@ check can fail on it). A plugin is refused, with a reason that says what to do, 
 platform's, when it needs a newer minor than the platform provides, when its manifest is missing or invalid, when it fails to
 import, or when its kind and name are already taken. Current interface versions are in `evalry.plugins.INTERFACE_VERSIONS`.
 
+**Generator plugins are served by the generator service.** Set `EVALRY_GEN_PLUGIN=<plugin name>` on the generator service and it
+uses that plugin instead of Anthropic; workers and sandboxes are unchanged and still never see a provider key, because the plugin
+runs in the one process that may hold keys. The plugin object needs `create_generator(model, rates)` returning an object with
+`generate(prompt, *, sample) -> Generation` (`evalry.generation.base`); `model` and `rates` are the service's
+`EVALRY_GEN_MODEL` and price settings (still required, no defaults), and `Generation.model` must be the identifier the provider
+reports. The data-classification gate runs before any prompt reaches the plugin. If the named plugin is missing, was refused, or
+has no factory, the service refuses to start (exit 2) and says why. An error inside the plugin is a generic 502 to the worker; only
+its type is logged, never its message. A plugin backend has no agent support yet, so tier 4 steps answer 501 with it.
+
 Limits: loading imports the plugin inside the Evalry process, so install only plugins you trust (the plan's per-plugin sandbox
-with declared permissions is not built), and the engine does not yet consume accepted plugins: generators, graders and the rest
-are still wired in code.
+with declared permissions is not built). Only generator plugins are consumed. Grader, language-profile, source and sink plugins
+are loaded and listed but nothing uses them yet: a grader would receive model-written code, which may run only inside the
+sandbox, so graders wait for the plugin sandbox.
 
 ## SAML sign-in
 

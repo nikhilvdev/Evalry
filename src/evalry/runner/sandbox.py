@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import IO, NamedTuple
 
 from evalry.log import get_logger
+from evalry.runner import k8s
 from evalry.runner.images import PYTHON_IMAGE
 
 _MAX_OUTPUT = 10_000
@@ -191,6 +192,43 @@ def _docker_cmd(name: str, image: str, source: str, *, deadline_s: float = 120) 
     ]  # fmt: skip
 
 
+def _k8s() -> k8s.K8sSettings | None:
+    """The Kubernetes backend's settings when ``EVALRY_RUNNER_BACKEND=kubernetes``, None for Docker. Raises ``K8sConfigError``
+    (a ValueError) when it is selected but not configured, so a worker never starts on a half-set isolation backend."""
+    return k8s.load_settings(os.environ) if k8s.backend_name(os.environ) == "kubernetes" else None
+
+
+def _container_cmd(name: str, image: str, source: str, *, deadline_s: float) -> list[str]:
+    """The command that starts one sandbox container (Docker) or pod (Kubernetes), with the same stdio contract."""
+    if (ks := _k8s()) is None:
+        return _docker_cmd(name, image, source, deadline_s=deadline_s)
+    return k8s.run_cmd(
+        name, image, source, deadline_s, ks, {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": str(SEED)}
+    )
+
+
+def _remove_runners(*names: str) -> None:
+    if (ks := _k8s()) is None:
+        _kill_and_wait(*names)
+    elif not k8s.delete_pods(list(names), ks):
+        log.warn("pod still present after delete", pods=",".join(names))  # noqa: G010 (LogQuill API)
+
+
+def _confirmed_exit(name: str, code: int, ks: k8s.K8sSettings) -> int:
+    """A zero from the client is believed only when the pod recorded zero too: the exit code decides a score, and a wrong 0
+    would pass a failing solution. A non-zero is never softened. If the pod's code cannot be read the job is not scored."""
+    if code != 0:
+        return code
+    recorded = k8s.pod_exit_code(name, ks)
+    if recorded is None:
+        raise SandboxFailure(
+            f"the exit code of pod {name} could not be confirmed with the cluster; the job will be retried"
+        )
+    if recorded != 0:
+        log.warn("client and pod disagree on the exit code", pod=name, recorded=recorded)  # noqa: G010 (LogQuill API)
+    return recorded
+
+
 def _kill_and_wait(*names: str, wait_s: float = 10) -> None:
     """Kill containers and wait until Docker has really removed them, so "cleaned up" is true when the caller resumes.
 
@@ -289,6 +327,12 @@ def reap_orphans(now: float | None = None) -> list[str]:
     should long be over. Safe to call from any worker at any time.
     """
     now = time.time() if now is None else now
+    if (ks := _k8s()) is not None:
+        expired = k8s.list_expired(now, ks)
+        if expired:
+            k8s.delete_pods(expired, ks)
+            log.warn("reaped orphaned pods", count=len(expired), pods=",".join(expired))  # noqa: G010 (LogQuill API)
+        return expired
     try:
         listed = subprocess.run(
             ["docker", "ps", "-a", "--filter", f"label={RUNNER_LABEL}=1", "--format", '{{.Names}}\t{{.Label "evalry.deadline"}}'],
@@ -324,6 +368,8 @@ def ensure_image(image: str) -> None:
     was never graded. Best effort on purpose: any failure is logged and left to ``docker run``, which fails exactly as it
     always did, so exit codes (and what callers make of them) do not change.
     """
+    if _k8s() is not None:
+        return  # the kubelet pulls on the node that runs the pod; a pull there is not part of the grading budget (rpc startup phase)
     with _IMAGE_LOCK:
         if image in _IMAGES_READY:
             return
@@ -358,6 +404,11 @@ def run_python_tests(
 
 def _run_python_tests(code: str, tests: str, *, timeout_s: float, image: str) -> SandboxResult:
     """Run ``tests`` against ``code`` in a throwaway container: no network, non-root, read-only root fs, capped resources."""
+    if _k8s() is not None:
+        raise ValueError(
+            "inprocess isolation is not available on the Kubernetes runner: pod start-up would count against the solution's "
+            "time budget. Use rpc isolation (the default)."
+        )
     name = f"evalry-{uuid.uuid4().hex[:12]}"
     cmd = _docker_cmd(name, image, "CHILD = " + repr(_CHILD) + _BOOT, deadline_s=timeout_s + 30)
     payload = json.dumps({"code": code, "tests": tests})
@@ -469,7 +520,7 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     began = time.monotonic()
     procs = {
         k: subprocess.Popen(
-            _docker_cmd(names[k], image, _driver_source(f"_driver_{k}.py"), deadline_s=timeout_s + STARTUP_TIMEOUT_S),
+            _container_cmd(names[k], image, _driver_source(f"_driver_{k}.py"), deadline_s=timeout_s + STARTUP_TIMEOUT_S),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         for k in ("s", "t")
@@ -521,7 +572,7 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
         if p.poll() is None:
             p.kill()  # first: a client blocked on a full pipe stops Docker finishing the removal (killing it does not stop the container)
     if still_running:
-        _kill_and_wait(*still_running)
+        _remove_runners(*still_running)
     for p in procs.values():
         try:
             p.wait(timeout=2)
@@ -530,6 +581,14 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
             p.wait()
     for th in threads:
         th.join(timeout=2)
+    exits = {k: procs[k].returncode for k in ("s", "t")}
+    if (
+        ks := _k8s()
+    ) is not None:  # pods are kept until their recorded exit code has been read, then always removed
+        try:
+            exits = {k: _confirmed_exit(names[k], exits[k], ks) for k in ("s", "t")}
+        finally:
+            k8s.delete_pods([names["s"], names["t"]], ks)
     ended = time.monotonic()
     stderr_s, stderr_t = b"".join(errs["s"]), b"".join(errs["t"])
     # Everything needed to compare two gradings of the same solution that disagreed, without any code, test or output text:
@@ -537,7 +596,7 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     log.info(
         "sandbox run", container=uid, isolation="rpc", image=image, timeout_s=timeout_s,
         outcome="start_failed" if start_failed else "timeout" if timed_out else "violation" if violation else "completed",
-        startup_s=round(started - began, 3), run_s=round(ended - started, 3), solution_exit=s.returncode, tests_exit=t.returncode,
+        startup_s=round(started - began, 3), run_s=round(ended - started, 3), solution_exit=exits["s"], tests_exit=exits["t"],
         solution_stderr_bytes=len(stderr_s), solution_stderr_sha256=hashlib.sha256(stderr_s).hexdigest()[:16],
         tests_stderr_bytes=len(stderr_t), tests_stderr_sha256=hashlib.sha256(stderr_t).hexdigest()[:16],
         containers_in_use=_in_use, load_1m=host_load(),
@@ -553,4 +612,4 @@ def _run_python_tests_rpc(code: str, tests: str, *, timeout_s: float, image: str
     if violation:
         log.warn("relay violation", container=uid, reason=violation[0])  # noqa: G010 (LogQuill API)
         return SandboxResult(-2, "", f"relay violation: {violation[0]}\n{err}"[:_MAX_OUTPUT], False)
-    return SandboxResult(t.returncode, "", err[-_MAX_OUTPUT:], False)
+    return SandboxResult(exits["t"], "", err[-_MAX_OUTPUT:], False)

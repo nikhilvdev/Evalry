@@ -1,0 +1,8 @@
+# Where sandbox pods run (EVALRY_K8S_NAMESPACE) and the one identity allowed to create them. EXPERIMENTAL: see ../README.md.
+# Namespaces are set per resource on purpose: the RoleBinding crosses from `evalry` (the worker) into `evalry-sandbox`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - policy.yaml
+  - rbac.yaml

@@ -28,6 +28,7 @@ from evalry.billing.cost import Rates
 from evalry.generation.base import Generation, Generator
 from evalry.generation.claude import AnthropicGenerator, GenerationRefused
 from evalry.log import get_logger
+from evalry.plugins import load_plugins
 
 log = get_logger("generator-service")
 
@@ -110,6 +111,9 @@ def create_generator_app(
         except (anthropic.APIStatusError, anthropic.APIConnectionError) as e:
             log.error("provider error", error=type(e).__name__, status=getattr(e, "status_code", None))
             raise _Refuse(502, "The provider failed this request. Retry shortly.") from e
+        except Exception as e:  # a plugin backend may raise anything; its message may hold the prompt or a key, so only the type is logged
+            log.error("generator backend error", error=type(e).__name__)
+            raise _Refuse(502, "The generator backend failed this request. Retry shortly.") from e
         log.info(
             "generated",
             sample=body.sample,
@@ -164,6 +168,7 @@ class Settings:
     allowed: frozenset[str]
     host: str
     port: int
+    plugin: str | None = None
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -210,7 +215,41 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         allowed=allowed,
         host=get("EVALRY_GEN_HOST") or "127.0.0.1",
         port=int(port),
+        plugin=get("EVALRY_GEN_PLUGIN"),
     )
+
+
+def build_backend(s: Settings) -> tuple[Generator, AgentModel | None]:
+    """The generator (and agent model) this service serves: Anthropic, or the accepted generator plugin named by
+    ``EVALRY_GEN_PLUGIN``. The plugin runs here, in the one process that may hold provider keys, so workers stay key-free; the
+    sensitivity gate above runs before any prompt reaches it. It gets the configured model and rates (there are no defaults)
+    and must return the model identifier its provider reports in ``Generation.model``. A plugin has no agent support yet, so
+    ``/v1/agent-step`` answers 501 then."""
+    if s.plugin is None:
+        return AnthropicGenerator(s.model, s.rates), AnthropicAgent(s.model, s.rates)
+    loaded = load_plugins()
+    plugin = loaded.accepted.get(("generator", s.plugin))
+    if plugin is None:
+        have = sorted(name for kind, name in loaded.accepted if kind == "generator") or ["none"]
+        why = [f"{r.plugin}: {r.reason}" for r in loaded.refused]
+        raise ConfigError(
+            f"EVALRY_GEN_PLUGIN names {s.plugin!r}, which is not an accepted generator plugin (accepted: {', '.join(have)}). "
+            "Install it, or run `evalry plugins` to see why it was refused."
+            + ("".join(f"\n- refused {w}" for w in why))
+        )
+    create = getattr(plugin, "create_generator", None)
+    if not callable(create):
+        raise ConfigError(
+            f"Generator plugin {s.plugin!r} has no create_generator(model, rates) function. "
+            "Add it; it must return an object with generate(prompt, *, sample) -> Generation."
+        )
+    generator = create(s.model, s.rates)
+    if not callable(getattr(generator, "generate", None)):
+        raise ConfigError(
+            f"Generator plugin {s.plugin!r}: create_generator returned an object with no generate()."
+        )
+    log.info("generator plugin in use", plugin=s.plugin, model=s.model)
+    return generator, None
 
 
 def main() -> None:
@@ -220,10 +259,11 @@ def main() -> None:
         log.error("invalid configuration", error=str(e))
         log.flush()  # SystemExit follows; do not lose the record
         raise SystemExit(2) from e
-    app = create_generator_app(
-        AnthropicGenerator(s.model, s.rates),
-        token=s.token,
-        allowed=s.allowed,
-        agent=AnthropicAgent(s.model, s.rates),
-    )
+    try:
+        generator, agent = build_backend(s)
+    except ConfigError as e:
+        log.error("invalid configuration", error=str(e))
+        log.flush()
+        raise SystemExit(2) from e
+    app = create_generator_app(generator, token=s.token, allowed=s.allowed, agent=agent)
     uvicorn.run(app, host=s.host, port=s.port, access_log=False)

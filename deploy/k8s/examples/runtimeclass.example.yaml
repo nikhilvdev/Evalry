@@ -1,0 +1,9 @@
+# TEMPLATE ONLY. The RuntimeClass is cluster- and node-specific: the nodes must have the runtime installed (for gVisor, runsc and its
+# containerd shim) and the handler name must match their configuration. Pods then name it through EVALRY_K8S_RUNTIME_CLASS.
+# Pin the sandbox nodes with a nodeSelector here so these pods never land on a node without the runtime.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: gvisor}
+handler: runsc # CHANGE-ME to your node's handler name
+scheduling:
+  nodeSelector: {evalry.io/sandbox: "true"} # CHANGE-ME to the label on your sandbox node pool

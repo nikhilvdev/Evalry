@@ -1,0 +1,11 @@
+# Operator tasks: the retention purge on a schedule. The migration Job is applied by hand (migrate-job.yaml is not listed here: a
+# finished Job cannot be re-applied, and a migration should be a deliberate step), see README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: evalry
+resources:
+  - retention-cronjob.yaml
+images:
+  - name: evalry
+    newName: registry.example.invalid/evalry # CHANGE-ME: same image as the base
+    newTag: CHANGE-ME-pin-a-digest

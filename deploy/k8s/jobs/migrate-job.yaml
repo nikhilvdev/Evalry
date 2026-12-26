@@ -1,0 +1,34 @@
+# Apply database migrations. Run it before deploying a new version that adds one:
+#   kubectl -n evalry delete job evalry-migrate --ignore-not-found && kubectl apply -f jobs/migrate-job.yaml
+#   kubectl -n evalry wait --for=condition=complete job/evalry-migrate --timeout=300s
+# Set the image to the same digest as the base first (kubectl apply does not run kustomize's image rewrite on a bare file; or build
+# it with `kustomize build` from an overlay that lists this file). EVALRY_ADMIN_DSN is the schema owner's connection string.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: evalry-migrate
+  namespace: evalry
+  labels: {app.kubernetes.io/part-of: evalry}
+spec:
+  backoffLimit: 0 # a failed migration needs a person, not a retry loop
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: evalry-migrate, app.kubernetes.io/component: operator-job, app.kubernetes.io/part-of: evalry}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: evalry-operator
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: migrate
+          image: evalry
+          command: ["evalry", "migrate"]
+          env:
+            - name: EVALRY_ADMIN_DSN
+              valueFrom: {secretKeyRef: {name: evalry-operator, key: EVALRY_ADMIN_DSN}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 16Mi}}]

@@ -5,6 +5,14 @@ A plugin is a Python package that registers an entry point in the ``evalry.plugi
 object with a ``manifest`` attribute (a ``PluginManifest`` or the same fields as a dict). Compatibility follows semantic
 versioning: the major version must match, and the plugin may not need a newer minor than the platform provides.
 
+What the platform consumes, by kind:
+
+- ``generator``: the generator service serves it when ``EVALRY_GEN_PLUGIN=<name>`` is set (``generation.service.build_backend``).
+  The plugin object needs ``create_generator(model, rates) -> Generator``, where ``Generator`` has
+  ``generate(prompt, *, sample) -> Generation`` and ``Generation.model`` is the identifier the provider reports.
+- ``grader``, ``language-profile``, ``source``, ``sink``: loaded and listed, not yet consumed. A grader would receive
+  model-written code, which may run only inside the sandbox (CLAUDE.md rule 5); that needs the §10 plugin sandbox first.
+
 shortcut: loading an entry point imports the plugin's module inside this process, so install only plugins you trust. The plan's
 own-sandbox, declared-permissions model (§10) is not built; do it before accepting third-party plugins from other tenants.
 """

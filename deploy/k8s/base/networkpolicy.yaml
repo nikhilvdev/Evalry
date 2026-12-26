@@ -1,0 +1,56 @@
+# Default deny both ways, then open exactly what each workload needs. Needs a CNI that enforces NetworkPolicy (Calico, Cilium, ...);
+# on one that does not, these objects do nothing, so check with your platform team.
+# shortcut: egress to PostgreSQL, object storage and the identity provider is "any address except cloud metadata" because their
+# addresses are not decided yet (plan section 23); replace the ipBlock with the real CIDRs or endpoints as soon as they are.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-all}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: evalry-api}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: evalry-api}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: CHANGE-ME-ingress-namespace}}}]
+      ports: [{protocol: TCP, port: 8000}]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [169.254.169.254/32]}}] # never the cloud metadata service (SSRF)
+      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 443}, {protocol: TCP, port: 9000}] # PostgreSQL, OIDC/S3 over https, MinIO
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: evalry-generator}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: evalry-generator}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: CHANGE-ME-ingress-namespace}}}]
+      ports: [{protocol: TCP, port: 8001}]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [169.254.169.254/32]}}] # the model provider, https only
+      ports: [{protocol: TCP, port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: evalry-operator-jobs}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: operator-job}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [169.254.169.254/32]}}]
+      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 443}, {protocol: TCP, port: 9000}]
