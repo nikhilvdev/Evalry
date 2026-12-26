@@ -1,0 +1,29 @@
+# Non-secret settings. Every CHANGE-ME must be replaced (an overlay or kustomize patch); the services refuse to start on an invalid
+# value, so a forgotten one fails loudly at startup instead of running with a default. Secrets are NOT here: see examples/secrets.example.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evalry-config
+  labels: {app.kubernetes.io/part-of: evalry}
+data:
+  EVALRY_ENV: staging # staging or production; "dev" would allow SQLite and local key files
+  EVALRY_HOST: 0.0.0.0 # inside the pod; the Service and network policy decide who can reach it
+  EVALRY_PORT: "8000"
+  EVALRY_OIDC_ISSUER: CHANGE-ME # for example https://login.example.com
+  EVALRY_OIDC_AUDIENCE: CHANGE-ME
+  EVALRY_OIDC_JWKS_URL: CHANGE-ME # must be https://
+  EVALRY_S3_BUCKET: CHANGE-ME
+  EVALRY_S3_ENDPOINT: CHANGE-ME # S3-compatible endpoint, https://...
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evalry-generator-config
+  labels: {app.kubernetes.io/part-of: evalry}
+data:
+  EVALRY_GEN_MODEL: CHANGE-ME # no default model
+  EVALRY_GEN_USD_PER_MTOK_IN: CHANGE-ME # provider price, USD per million tokens; no defaults
+  EVALRY_GEN_USD_PER_MTOK_OUT: CHANGE-ME
+  EVALRY_GEN_ALLOWED_SENSITIVITY: public,internal # data classes that may go to this provider (plan section 9)
+  EVALRY_GEN_HOST: 0.0.0.0
+  EVALRY_GEN_PORT: "8001"

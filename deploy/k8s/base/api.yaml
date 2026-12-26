@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evalry-api
+  labels: &labels {app.kubernetes.io/name: evalry-api, app.kubernetes.io/component: api, app.kubernetes.io/part-of: evalry}
+spec:
+  replicas: 2 # sign-in replay protection and all state live in PostgreSQL, so replicas are interchangeable
+  selector: {matchLabels: {app.kubernetes.io/name: evalry-api}}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  template:
+    metadata: {labels: *labels}
+    spec:
+      serviceAccountName: evalry-api
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app.kubernetes.io/name: evalry-api}}}
+      containers:
+        - name: api
+          image: evalry
+          command: ["evalry-api"]
+          ports: [{name: http, containerPort: 8000}]
+          envFrom:
+            - configMapRef: {name: evalry-config}
+            - secretRef: {name: evalry-api} # EVALRY_DB_APP_DSN, EVALRY_S3_ACCESS_KEY, EVALRY_S3_SECRET_KEY, EVALRY_GATE_KEY
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 512Mi}} # starting point: tune with real load
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 15, periodSeconds: 20, timeoutSeconds: 3}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: evalry-api, labels: {app.kubernetes.io/part-of: evalry}}
+spec:
+  selector: {app.kubernetes.io/name: evalry-api}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: evalry-api, labels: {app.kubernetes.io/part-of: evalry}}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: evalry-api}}

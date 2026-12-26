@@ -1,0 +1,33 @@
+# Sandbox pods have no network at all: not DNS, not the cluster, not the internet. Nothing here allows any traffic in or out
+# (the worker talks to a pod through the API server's attach stream, which is not pod network traffic).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny-all, namespace: evalry-sandbox}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Caps what can exist here at once, so a runaway or malicious request for pods cannot take over the cluster. Sized for 32 jobs in
+# flight (two pods each, 1 CPU and 256Mi per pod); change both numbers together with the workers' --workers and EVALRY_MAX_CONTAINERS.
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: sandbox, namespace: evalry-sandbox}
+spec:
+  hard:
+    pods: "64"
+    requests.cpu: "8"
+    requests.memory: 8Gi
+    limits.cpu: "64"
+    limits.memory: 16Gi
+    limits.ephemeral-storage: 4Gi
+---
+# A pod cannot ask for more than one sandbox needs, whatever the worker requests.
+apiVersion: v1
+kind: LimitRange
+metadata: {name: sandbox, namespace: evalry-sandbox}
+spec:
+  limits:
+    - type: Container
+      max: {cpu: "1", memory: 512Mi, ephemeral-storage: 128Mi}
+      default: {cpu: 500m, memory: 256Mi, ephemeral-storage: 64Mi}
+      defaultRequest: {cpu: 100m, memory: 64Mi}

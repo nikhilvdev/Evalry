@@ -1,0 +1,19 @@
+# TEMPLATE ONLY. TLS termination is cloud- and controller-specific (plan section 23), so this is a starting point, not a decision.
+# Workers run outside the cluster and reach the generator (and judge) over https with their bearer token, so those need a public or
+# private route too. Keep the API and the generator on separate hosts, and restrict the generator/judge hosts to the worker network
+# (controller allow-list annotation or a private load balancer): the service token is the only other control.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: evalry
+  namespace: evalry
+spec:
+  ingressClassName: CHANGE-ME
+  tls:
+    - hosts: [api.CHANGE-ME.example, generator.CHANGE-ME.example]
+      secretName: evalry-tls
+  rules:
+    - host: api.CHANGE-ME.example
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: evalry-api, port: {name: http}}}}]}
+    - host: generator.CHANGE-ME.example
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: evalry-generator, port: {name: http}}}}]}

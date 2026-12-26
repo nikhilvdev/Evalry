@@ -18,6 +18,8 @@ from evalry.generation.base import FakeGenerator, Generator
 from evalry.generation.remote import RemoteGenerator
 from evalry.graders.python_tests import DEFAULT_ISOLATION
 from evalry.judge.remote import RemoteJudge
+from evalry.runner.k8s import K8sConfigError, backend_name
+from evalry.runner.k8s import load_settings as load_k8s_settings
 from evalry.runner.nodecheck import run_node_checks
 from evalry.runner.sandbox import reap_orphans
 from evalry.scheduler.jobs import DEFAULT_TENANT_CONCURRENCY, Job
@@ -130,6 +132,19 @@ def worker(args: argparse.Namespace) -> int:
     token = os.environ.get("EVALRY_GEN_TOKEN", "")
     if args.generator_url and not token:
         print("error: set EVALRY_GEN_TOKEN to the generator service token.", file=sys.stderr)
+        return 2
+    try:  # a half-configured isolation backend must stop the worker before it claims a job, not fail each job
+        if backend_name(os.environ) == "kubernetes":
+            load_k8s_settings(os.environ)
+            if args.require_node_check:
+                print(
+                    "error: --require-node-check checks a Docker node and does not apply to the Kubernetes runner; "
+                    "the sandbox namespace's admission policy is its equivalent. Drop the flag.",
+                    file=sys.stderr,
+                )
+                return 2
+    except K8sConfigError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
     if args.require_node_check:
         failed = [c for c in run_node_checks() if c.status == "fail"]

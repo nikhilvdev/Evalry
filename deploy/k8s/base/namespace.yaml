@@ -1,0 +1,12 @@
+# Pod Security Admission "restricted": the cluster itself refuses a pod that runs as root, adds capabilities or lacks a seccomp
+# profile, so a later edit cannot quietly weaken the hardening in the workloads below.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: evalry
+  labels:
+    app.kubernetes.io/part-of: evalry
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

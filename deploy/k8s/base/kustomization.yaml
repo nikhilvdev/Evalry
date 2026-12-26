@@ -1,0 +1,16 @@
+# Control plane for Evalry on Kubernetes: the API and the generator service. Workers are NOT here (see README.md).
+# Pin the image by digest before applying:  kustomize edit set image evalry=registry.example/evalry@sha256:<digest>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: evalry
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - config.yaml
+  - api.yaml
+  - generator.yaml
+  - networkpolicy.yaml
+images:
+  - name: evalry
+    newName: registry.example.invalid/evalry # CHANGE-ME: your registry; build with deploy/Dockerfile.generator
+    newTag: CHANGE-ME-pin-a-digest

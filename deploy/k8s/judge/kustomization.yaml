@@ -1,0 +1,11 @@
+# Optional add-on: the LLM judge service. Needs the base (namespace, config, network policies) applied too: list both in your overlay.
+# A judge may only gate once it has passed calibration (plan section 6); deploying it does not make it a gate.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: evalry
+resources:
+  - judge.yaml
+images:
+  - name: evalry
+    newName: registry.example.invalid/evalry # CHANGE-ME: same image as the base
+    newTag: CHANGE-ME-pin-a-digest

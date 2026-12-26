@@ -50,8 +50,12 @@ def submit_run(
     run_id: str = "",
     dataset: DatasetRef | None = None,
     held_out_ids: list[str] | None = None,
+    max_queued: int | None = None,
 ) -> list[Job]:
     """Enqueue task x sample jobs. Safe to call again for the same run: existing keys are returned, not duplicated.
+
+    ``max_queued`` is the tenant's queue limit: the run goes in whole or raises ``QueueFull`` with nothing queued. The audit
+    entry is written first, so a refused run leaves a ``run.submitted`` entry for jobs that never queued.
 
     ``held_out_ids`` are held-out dataset items, which this side cannot read: it queues a job for each by id, and the worker
     that claims it reads the item itself. They need the ``dataset`` they belong to, whose hash is part of every job key."""
@@ -75,8 +79,8 @@ def submit_run(
         )
     # (task id, what the key hashes for it, is it held out). A held-out id cannot collide with a task hash: it has a colon.
     entries = [(t.id, task_hash(t), False) for t in tasks] + [(h, f"held_out:{h}", True) for h in held]
-    return [
-        queue.submit(
+    return queue.submit_many(
+        [
             Job(
                 key=job_key(
                     project_id, suite_version, key_input, i, Stage.GRADE, generator_hash, tenant_id, dataset
@@ -91,10 +95,11 @@ def submit_run(
                 sample=i,
                 priority=priority,
             )
-        )
-        for task_id, key_input, is_held_out in entries
-        for i in range(samples)
-    ]
+            for task_id, key_input, is_held_out in entries
+            for i in range(samples)
+        ],
+        max_queued=max_queued,
+    )
 
 
 def sandbox_executor(

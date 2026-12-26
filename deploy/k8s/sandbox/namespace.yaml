@@ -1,0 +1,14 @@
+# The admission policy is the real boundary: even a worker that is compromised and asks for a privileged pod, a host path or a
+# root user is refused here by the cluster itself. Keep enforce at "restricted".
+# Also pin these pods to dedicated, tainted sandbox nodes (never next to the control plane): set the PodNodeSelector annotation
+# scheduler.alpha.kubernetes.io/node-selector (needs that admission plugin) or a namespace-wide default your platform team prefers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: evalry-sandbox
+  labels:
+    app.kubernetes.io/part-of: evalry
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
