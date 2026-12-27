@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -9,7 +10,7 @@ from evalry.judge.ollama import OllamaJudge
 RATES = Rates(usd_per_mtok_in=0, usd_per_mtok_out=0)
 
 
-def _judge(content: str, seen: list[dict]) -> OllamaJudge:
+def _judge(content: str, seen: list[dict[str, Any]]) -> OllamaJudge:
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(json.loads(req.content))
         return httpx.Response(
@@ -26,7 +27,7 @@ def _judge(content: str, seen: list[dict]) -> OllamaJudge:
 
 
 def test_verdict_and_pinned_request() -> None:
-    seen: list[dict] = []
+    seen: list[dict[str, Any]] = []
     v = _judge('{"score": 4, "rationale": "ok"}', seen).judge("task", "code", sample=0)
     assert (v.score, v.model, v.tokens_in, v.tokens_out) == (4, "m:7b", 12, 3)
     assert seen[0]["options"]["temperature"] == 0 and seen[0]["stream"] is False

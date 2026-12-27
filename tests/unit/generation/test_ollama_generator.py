@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -7,7 +8,7 @@ from evalry.billing.cost import Rates
 from evalry.generation.ollama import OllamaGenerator
 
 
-def _gen(seen: list[dict]) -> OllamaGenerator:
+def _gen(seen: list[dict[str, Any]]) -> OllamaGenerator:
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(json.loads(req.content))
         return httpx.Response(
@@ -25,7 +26,7 @@ def _gen(seen: list[dict]) -> OllamaGenerator:
 
 
 def test_generation_reports_the_server_model_and_seeds_by_sample() -> None:
-    seen: list[dict] = []
+    seen: list[dict[str, Any]] = []
     g = _gen(seen)
     out = g.generate("write f", sample=3)
     g.generate("write f", sample=4)
