@@ -2,7 +2,20 @@
 name = "evalry"
 version = "0.0.1"
 description = "Evaluate AI-generated code in a sandbox: hidden tests in a separate container, N-sample suites with pass@k, paired-bootstrap run comparison, signed hard gates, and a multi-tenant API with roles and a hash-chained audit log."
+readme = "README.md"
 license = "Apache-2.0"
+keywords = ["llm", "evaluation", "code-generation", "sandbox", "pass-at-k", "ci-gate", "audit"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
 license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Nikhil Arora", email = "nikhil.scales.systems@gmail.com" }
@@ -22,6 +35,11 @@ dependencies = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/nikhilvdev/Evalry"
+Documentation = "https://github.com/nikhilvdev/Evalry/blob/main/docs/usage.md"
+Repository = "https://github.com/nikhilvdev/Evalry"
+Issues = "https://github.com/nikhilvdev/Evalry/issues"
+Changelog = "https://github.com/nikhilvdev/Evalry/blob/main/CHANGELOG.md"
 Sponsor = "https://github.com/sponsors/nikhilvdev"
 
 [project.scripts]
