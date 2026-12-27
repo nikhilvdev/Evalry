@@ -1,20 +1,53 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evalry-logo-dark.svg">
-    <img src="docs/assets/evalry-logo.svg" alt="Evalry" width="300">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nikhilvdev/Evalry/main/docs/assets/evalry-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/nikhilvdev/Evalry/main/docs/assets/evalry-logo.svg" alt="Evalry" width="300">
   </picture>
 </h1>
 
 A shared platform for evaluating AI-generated code, the datasets that feed and judge it, and the evals themselves, with
 isolation, audit trails, access control and cost governance.
 
-> **Status: early development.** Built: local engine and sandbox, scoring and compare, hard gate and CI workflow, multi-tenant
-> API with OIDC, PostgreSQL storage with tenant isolation, audit log, object storage, durable queue, suite registry. Not built:
-> the worker process, live model providers, judges, datasets, SSO login flow, Kubernetes runners.
+> **Status: early development (pre-1.0).** Built and tested: the local engine and Docker sandbox, suites with pass@k, run
+> comparison and the regression gate, the signed hard gate and CI workflow, a multi-tenant API (OIDC and SAML sign-in, roles,
+> PostgreSQL with row-level security), the hash-chained audit log, object storage, the durable queue and workers, generator and
+> judge services with judge calibration, datasets with quality checks and approval, retention and erasure. Experimental and never
+> run on a cluster: the Kubernetes runner. See [Known limits](#known-limits). Interfaces can still change before 1.0.
 
-**Docs:** [What Evalry is](docs/overview.md) | [How to use it](docs/usage.md) (local, CI gate, server, API) | [Security policy](SECURITY.md)
+**Docs:** [What Evalry is](https://github.com/nikhilvdev/Evalry/blob/main/docs/overview.md) | [How to use it](https://github.com/nikhilvdev/Evalry/blob/main/docs/usage.md) (local, CI gate, server, API) | [Pilot team guide](https://github.com/nikhilvdev/Evalry/blob/main/docs/pilot/team-guide.md) | [Putting the gate on a pull request](https://github.com/nikhilvdev/Evalry/blob/main/docs/pilot/ci-gate.md) | [Security policy](https://github.com/nikhilvdev/Evalry/blob/main/SECURITY.md)
 
 **Support:** Evalry is free and open source (Apache-2.0). If it is useful to you, you can [♥ sponsor its development](https://github.com/sponsors/nikhilvdev).
+
+## Install and try it
+
+```
+pip install evalry          # or: uv tool install evalry
+```
+
+Needs Python 3.12+ and a running Docker daemon: model-written code only ever runs in a container. Grade one solution against a
+task with hidden tests:
+
+```
+cat > fizzbuzz.yaml <<'EOF'
+id: fizzbuzz
+language: python
+prompt: Write fizzbuzz(n) returning "Fizz" for multiples of 3, "Buzz" for 5, "FizzBuzz" for both, else str(n).
+tests: |
+  assert fizzbuzz(3) == "Fizz"
+  assert fizzbuzz(5) == "Buzz"
+  assert fizzbuzz(15) == "FizzBuzz"
+  assert fizzbuzz(7) == "7"
+EOF
+cat > solution.py <<'EOF'
+def fizzbuzz(n):
+    return ("Fizz" * (n % 3 == 0)) + ("Buzz" * (n % 5 == 0)) or str(n)
+EOF
+evalry run fizzbuzz.yaml solution.py     # exit 0 = perfect score, 1 = lower, 2 = bad input
+```
+
+The tests run in a second container the solution cannot read. From here: a directory of tasks and N samples per task
+(`evalry suite`), comparing two runs, and a signed gate for a pull request are all in the
+[usage guide](https://github.com/nikhilvdev/Evalry/blob/main/docs/usage.md).
 
 ## What exists
 
@@ -141,7 +174,7 @@ uv run pytest            # sandbox and Postgres tests need Docker and skip witho
 
 ## License
 
-Evalry is licensed under the [Apache License 2.0](LICENSE).
+Evalry is licensed under the [Apache License 2.0](https://github.com/nikhilvdev/Evalry/blob/main/LICENSE).
 
 ## Known limits
 
@@ -152,4 +185,4 @@ Evalry is licensed under the [Apache License 2.0](LICENSE).
   first, cold call), measured on a laptop.
 - Suite runs can use `--workers N` threads but are not resumable across process restarts; there is no generation cache yet.
 - Budget stops are checked when a job is claimed, so parallel jobs already running can overshoot by up to the number of workers.
-- Running suites through the API is not possible yet: the API stores suites and run records and records gates, and the durable queue exists, but the worker process and an enqueue endpoint are not built. SSO is token verification only (no login flow); roles are assigned in the project, not read from the identity provider, and reads are not audited (denials, grants and writes are).
+- Running suites through the API works (`run-requests`, queue, workers), but SAML has only been tested against a simulated identity provider, the Kubernetes runner has never run on a cluster, and only generator plugins are consumed. Reads are not audited (denials, grants and writes are).

@@ -35,8 +35,8 @@ Be clear about this before you make the gate required.
 
 ## 3. Shape A: a workflow in your repository
 
-Evalry is not installed on a CI runner by default and is not published as a package. The workflow checks it out next to your
-code. (The `eval-gate.yml` workflow inside the Evalry repository checks out the calling repository and runs `uv sync` there, so
+Evalry is not installed on a CI runner by default. A `pip install evalry` exists on PyPI, but release 0.0.1 (14 December 2026)
+predates most of the platform, so until a newer release is cut the workflow checks Evalry out next to your code and pins it to a commit. (The `eval-gate.yml` workflow inside the Evalry repository checks out the calling repository and runs `uv sync` there, so
 it works inside the Evalry repository itself, not when called from another one. Copy the steps below instead.)
 
 ```yaml
