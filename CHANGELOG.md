@@ -1,5 +1,25 @@
 # Changelog
-## 0.0.1 - unreleased
+## 0.0.2 - unreleased
+
+### Added
+- Persistent SQLite storage for local development (`./evalry.db` when no database is set; staging and production still require
+  PostgreSQL), and a local trial stack (`scripts/local_stack.py`: Postgres in Docker, the API in dev mode, tokens you mint).
+- SAML sign-in (service-provider initiated, signed assertions, replay cache shared through PostgreSQL) and recovery tools.
+- Tenant controls: worker keys bound to a tenant with their own database logins, worker attestations and advisory gates, audit
+  exports, concurrency, queued-job, spend and storage quotas (queue limits are enforced atomically), code retention with scheduled
+  deletion, and audited erasure of a dataset version.
+- `evalry api`: a command for every API operation, generated from the API contract.
+- Open-model backends for the generator and judge services through Ollama (`EVALRY_GEN_BACKEND=ollama`,
+  `EVALRY_JUDGE_BACKEND=ollama`), and generator plugins (`EVALRY_GEN_PLUGIN`). A local judge was calibrated and a local baseline
+  recorded with them (dev environment only).
+- An experimental Kubernetes runner and kustomize manifests under `deploy/k8s`. Off by default; it has never run on a cluster.
+- A pilot task intake checklist (`docs/pilot/task-intake-checklist.md`).
+
+### Changed
+- The README and package metadata now describe the current platform and render on PyPI (the 0.0.1 page had no description).
+- `docs/pilot/ci-gate.md` no longer says Evalry is unpublished.
+
+## 0.0.1 - 2026-12-14
 
 ### Fixed
 - Intermittent grading failures under load. The rpc runner started the solution's clock when it launched the two `docker run`
