@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import anthropic
+import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
@@ -24,6 +25,7 @@ from evalry.billing.cost import Rates
 from evalry.generation.service import ConfigError
 from evalry.judge.base import Judge, JudgeRefused, Verdict
 from evalry.judge.claude import AnthropicJudge
+from evalry.judge.ollama import OllamaJudge
 from evalry.log import get_logger
 
 log = get_logger("judge-service")
@@ -91,6 +93,9 @@ def create_judge_app(judge: Judge, *, token: str, allowed: frozenset[str]) -> Fa
             ) from e
         except (anthropic.APIStatusError, anthropic.APIConnectionError) as e:
             log.error("provider error", error=type(e).__name__, status=getattr(e, "status_code", None))
+            raise _Refuse(502, "The provider failed this request. Retry shortly.") from e
+        except httpx.HTTPError as e:  # Ollama backend down or erroring
+            log.error("provider error", error=type(e).__name__)
             raise _Refuse(502, "The provider failed this request. Retry shortly.") from e
         except ValueError as e:  # malformed verdict: retryable, and never a silent score
             log.error("invalid verdict", error=type(e).__name__)
@@ -171,5 +176,15 @@ def main() -> None:
         log.error("invalid configuration", error=str(e))
         log.flush()  # SystemExit follows; do not lose the record
         raise SystemExit(2) from e
-    app = create_judge_app(AnthropicJudge(s.model, s.rubric, s.rates), token=s.token, allowed=s.allowed)
+    judge: Judge = (
+        OllamaJudge(
+            s.model,
+            s.rubric,
+            s.rates,
+            url=os.environ.get("EVALRY_JUDGE_OLLAMA_URL") or "http://127.0.0.1:11434",
+        )
+        if os.environ.get("EVALRY_JUDGE_BACKEND") == "ollama"
+        else AnthropicJudge(s.model, s.rubric, s.rates)
+    )
+    app = create_judge_app(judge, token=s.token, allowed=s.allowed)
     uvicorn.run(app, host=s.host, port=s.port, access_log=False)

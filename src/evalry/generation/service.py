@@ -27,6 +27,7 @@ from evalry.agent.loop import AgentModel, AgentTurn
 from evalry.billing.cost import Rates
 from evalry.generation.base import Generation, Generator
 from evalry.generation.claude import AnthropicGenerator, GenerationRefused
+from evalry.generation.ollama import OllamaGenerator
 from evalry.log import get_logger
 from evalry.plugins import load_plugins
 
@@ -225,6 +226,9 @@ def build_backend(s: Settings) -> tuple[Generator, AgentModel | None]:
     sensitivity gate above runs before any prompt reaches it. It gets the configured model and rates (there are no defaults)
     and must return the model identifier its provider reports in ``Generation.model``. A plugin has no agent support yet, so
     ``/v1/agent-step`` answers 501 then."""
+    if s.plugin is None and os.environ.get("EVALRY_GEN_BACKEND") == "ollama":
+        url = os.environ.get("EVALRY_GEN_OLLAMA_URL") or "http://127.0.0.1:11434"
+        return OllamaGenerator(s.model, s.rates, url=url), None  # no agent steps on a local model yet
     if s.plugin is None:
         return AnthropicGenerator(s.model, s.rates), AnthropicAgent(s.model, s.rates)
     loaded = load_plugins()

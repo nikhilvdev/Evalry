@@ -18,6 +18,8 @@ network and no secrets.
 
 ## 2. Writing a task
 
+Before you write a set, read the [intake checklist](task-intake-checklist.md): it lists what the whole set must satisfy.
+
 A task is one YAML file:
 
 ```yaml
