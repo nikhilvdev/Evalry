@@ -7,6 +7,7 @@ This folder is for the first team that gates real pull requests with Evalry, and
 | This page | Everyone | What the pilot is, what must be true before it starts, who does what, how success is judged |
 | [operator-runbook.md](operator-runbook.md) | The platform operator | Standing the platform up, creating the tenant and the team's project, running workers, day-to-day checks, troubleshooting |
 | [team-guide.md](team-guide.md) | The pilot team's engineers | Writing tasks, versioning suites, running evals, reading results, disputing a failed gate |
+| [task-intake-checklist.md](task-intake-checklist.md) | The pilot team and its approver | What must be true of the whole set of tasks before the platform accepts it |
 | [ci-gate.md](ci-gate.md) | The pilot team's CI owner | Putting the hard gate on a pull request |
 
 General usage of every command is in [../usage.md](../usage.md). These pages add the pilot-specific steps and decisions.
